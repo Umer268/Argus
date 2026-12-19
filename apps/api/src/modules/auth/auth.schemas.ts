@@ -1,0 +1,28 @@
+import { z } from "zod";
+
+const emailSchema = z.string().trim().toLowerCase().max(255).pipe(z.email());
+
+function characterLength(minimum: number, maximum: number) {
+  return (value: string, context: z.RefinementCtx): void => {
+    const length = Array.from(value).length;
+    if (length < minimum) {
+      context.addIssue({ code: "too_small", origin: "string", minimum, inclusive: true });
+    } else if (length > maximum) {
+      context.addIssue({ code: "too_big", origin: "string", maximum, inclusive: true });
+    }
+  };
+}
+
+export const signupSchema = z.strictObject({
+  name: z.string().trim().superRefine(characterLength(1, 100)),
+  email: emailSchema,
+  password: z.string().superRefine(characterLength(15, 128)),
+});
+
+export const loginSchema = z.strictObject({
+  email: emailSchema,
+  password: z.string().superRefine(characterLength(1, 128)),
+});
+
+export type SignupInput = z.infer<typeof signupSchema>;
+export type LoginInput = z.infer<typeof loginSchema>;

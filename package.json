@@ -1,0 +1,14 @@
+{
+  "name": "argus",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "db:migrate": "tsx packages/database/scripts/migrate.ts"
+  },
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2"
+  }
+}
