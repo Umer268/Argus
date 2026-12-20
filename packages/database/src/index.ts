@@ -11,6 +11,17 @@ export {
   findIdentityByProvider,
   findIdentityByUserId,
 } from "./repositories/auth-identity.repository.js";
+export {
+  createSession,
+  findSessionById,
+  lockSessionById,
+  revokeSession,
+} from "./repositories/session.repository.js";
+export {
+  createRefreshToken,
+  findRefreshTokenByHash,
+  consumeRefreshToken,
+} from "./repositories/refresh-token.repository.js";
 export type {
   AuthIdentity,
   CreateAuthIdentityInput,
@@ -18,3 +29,4 @@ export type {
   User,
   UserCredentials,
 } from "./types/auth.types.js";
+export type { AuthSession, RefreshToken } from "./types/session.types.js";

@@ -1,17 +1,49 @@
 import { randomBytes } from "node:crypto";
 import {
+  createAuthIdentity,
   createUser,
+  findIdentityByProvider,
+  findUserByEmail,
   findUserById,
   findUserCredentialsByEmail,
+  withTransaction,
   type User,
 } from "@argus/database";
-import { AccountAlreadyExistsError, InvalidCredentialsError } from "./auth.errors.js";
+import {
+  AccountAlreadyExistsError,
+  GoogleAccountConflictError,
+  InvalidCredentialsError,
+} from "./auth.errors.js";
+import type { GoogleUserProfile } from "./auth.google.js";
 import { hashPassword, verifyPassword } from "./auth.password.js";
 import type { LoginInput, SignupInput } from "./auth.schemas.js";
+import { createAuthSession } from "./auth.session.service.js";
 import { generateAccessToken } from "./auth.token.js";
+
+const googleProvider = "google";
 
 // Prepare the dummy hash at startup so requests only perform verification.
 const dummyPasswordHash = await hashPassword(randomBytes(32).toString("base64url"));
+
+interface AuthenticationResult {
+  accessToken: string;
+  user: User;
+  refreshToken: string;
+  expiresAt: Date;
+}
+
+async function establishSession(
+  db: Parameters<typeof createAuthSession>[0],
+  user: User,
+): Promise<AuthenticationResult> {
+  const { refreshToken, expiresAt } = await createAuthSession(db, user.id);
+  const accessToken = await generateAccessToken(user.id);
+  return { accessToken, user, refreshToken, expiresAt };
+}
+
+function isUniqueViolation(error: unknown): error is { code: "23505"; constraint?: unknown } {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "23505";
+}
 
 export async function signup(
   db: Parameters<typeof createUser>[0],
@@ -26,14 +58,7 @@ export async function signup(
       password_hash: passwordHash,
     });
   } catch (error) {
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      error.code === "23505" &&
-      "constraint" in error &&
-      error.constraint === "users_email_key"
-    ) {
+    if (isUniqueViolation(error) && error.constraint === "users_email_key") {
       throw new AccountAlreadyExistsError();
     }
     throw error;
@@ -41,9 +66,9 @@ export async function signup(
 }
 
 export async function login(
-  db: Parameters<typeof findUserCredentialsByEmail>[0],
+  db: Parameters<typeof createAuthSession>[0],
   input: LoginInput,
-): Promise<{ accessToken: string; user: User }> {
+): Promise<AuthenticationResult> {
   const credentials = await findUserCredentialsByEmail(db, input.email);
   const passwordHash = credentials?.password_hash ?? null;
   const passwordMatches = await verifyPassword(input.password, passwordHash ?? dummyPasswordHash);
@@ -56,8 +81,63 @@ export async function login(
     throw new InvalidCredentialsError();
   }
 
-  const accessToken = await generateAccessToken(user.id);
-  return { accessToken, user };
+  return establishSession(db, user);
+}
+
+/** Authenticate using the profile returned by verifyGoogleIdToken. */
+export async function authenticateWithGoogle(
+  db: Parameters<typeof withTransaction>[0],
+  profile: GoogleUserProfile,
+): Promise<AuthenticationResult> {
+  const identity = await findIdentityByProvider(db, googleProvider, profile.providerUserId);
+  const user = identity
+    ? await getCurrentUser(db, identity.user_id)
+    : await registerGoogleUser(db, profile);
+
+  return establishSession(db, user);
+}
+
+async function registerGoogleUser(
+  db: Parameters<typeof withTransaction>[0],
+  profile: GoogleUserProfile,
+): Promise<User> {
+  const { providerUserId, email, name, avatarUrl } = profile;
+
+  try {
+    return await withTransaction(db, async (client) => {
+      if (await findUserByEmail(client, email)) {
+        throw new GoogleAccountConflictError();
+      }
+
+      const user = await createUser(client, {
+        name: Array.from(name).slice(0, 100).join(""),
+        email,
+        password_hash: null,
+        avatar_url: avatarUrl,
+      });
+      await createAuthIdentity(client, {
+        user_id: user.id,
+        provider: googleProvider,
+        provider_user_id: providerUserId,
+      });
+      return user;
+    });
+  } catch (error) {
+    const uniqueViolation = isUniqueViolation(error);
+    if (!uniqueViolation && !(error instanceof GoogleAccountConflictError)) {
+      throw error;
+    }
+
+    // Another request may have committed a user and identity since the first lookup.
+    const identity = await findIdentityByProvider(db, googleProvider, providerUserId);
+    if (identity) {
+      return getCurrentUser(db, identity.user_id);
+    }
+    if (uniqueViolation && error.constraint === "users_email_key") {
+      throw new GoogleAccountConflictError();
+    }
+    throw error;
+  }
 }
 
 export async function getCurrentUser(

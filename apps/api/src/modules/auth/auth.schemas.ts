@@ -24,5 +24,12 @@ export const loginSchema = z.strictObject({
   password: z.string().superRefine(characterLength(1, 128)),
 });
 
+export const emptyAuthBodySchema = z.strictObject({}).default({});
+
+export const googleLoginSchema = z.strictObject({
+  credential: z.string().min(1),
+});
+
 export type SignupInput = z.infer<typeof signupSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
+export type GoogleLoginInput = z.infer<typeof googleLoginSchema>;

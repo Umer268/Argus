@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { errors, jwtVerify, SignJWT } from "jose";
 import { z } from "zod";
 import { env } from "../../config/env.js";
@@ -30,6 +31,7 @@ export async function generateAccessToken(userId: string): Promise<string> {
     .setSubject(subject)
     .setIssuer(issuer)
     .setAudience(audience)
+    .setJti(randomUUID())
     .setIssuedAt(issuedAt)
     .setExpirationTime(expiresAt)
     .sign(signingKey);

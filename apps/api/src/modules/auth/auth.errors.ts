@@ -5,9 +5,23 @@ export class AccountAlreadyExistsError extends Error {
   }
 }
 
+export class GoogleAccountConflictError extends AccountAlreadyExistsError {
+  constructor() {
+    super();
+    this.name = "GoogleAccountConflictError";
+  }
+}
+
 export class InvalidCredentialsError extends Error {
   constructor() {
     super("Invalid email or password.");
     this.name = "InvalidCredentialsError";
+  }
+}
+
+export class InvalidRefreshTokenError extends Error {
+  constructor() {
+    super("Invalid refresh token.");
+    this.name = "InvalidRefreshTokenError";
   }
 }

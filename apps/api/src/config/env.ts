@@ -33,6 +33,16 @@ const envSchema = z.object({
     .transform(Number)
     .pipe(z.number().int().positive())
     .default(5),
+  REDIS_URL: z.string().trim().pipe(z.url({ protocol: /^rediss?$/, hostname: /.+/ }))
+    .default("redis://127.0.0.1:6379"),
+  FRONTEND_ORIGIN: z.string().trim().pipe(z.url({ protocol: /^https?$/ }))
+    .transform((value) => new URL(value))
+    .refine((url) => (
+      !url.hostname.includes("*") && url.pathname === "/" &&
+      !url.search && !url.hash && !url.username && !url.password
+    ), "Expected a single frontend origin without credentials, a path, a query, or a fragment.")
+    .transform((url) => url.origin)
+    .optional(),
   JWT_SECRET: z.string().refine((value) => {
     const key = Buffer.from(value, "base64url");
     return key.length >= 32 && key.toString("base64url") === value;
@@ -42,6 +52,10 @@ const envSchema = z.object({
     .transform(Number)
     .pipe(z.number().int().positive())
     .default(900),
+  REFRESH_SESSION_TTL_SECONDS: z.literal("604800", "Expected 604800 seconds (seven days).")
+    .transform(Number)
+    .default(604_800),
+  GOOGLE_CLIENT_ID: z.string().trim().optional(),
 });
 
 const result = envSchema.safeParse(process.env);
