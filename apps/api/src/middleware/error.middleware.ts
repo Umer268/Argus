@@ -1,6 +1,7 @@
 import type { createLogger } from "@argus/logger";
 import type { ErrorRequestHandler } from "express";
 import { AccountAlreadyExistsError, InvalidCredentialsError } from "../modules/auth/auth.errors.js";
+import { MonitorNotFoundError } from "../modules/monitor/monitor.errors.js";
 
 export function createErrorMiddleware(
   logger: Pick<ReturnType<typeof createLogger>, "error">,
@@ -19,6 +20,16 @@ export function createErrorMiddleware(
 
     if (error instanceof AccountAlreadyExistsError) {
       response.status(409).json({ error: "account_already_exists" });
+      return;
+    }
+
+    if (error instanceof MonitorNotFoundError) {
+      response.status(404).json({ error: "monitor_not_found" });
+      return;
+    }
+
+    if (error instanceof URIError && "status" in error && error.status === 400) {
+      response.status(400).json({ error: "invalid_request_params" });
       return;
     }
 

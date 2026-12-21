@@ -106,23 +106,18 @@ export function createIntegrationContext() {
     }
   }
 
-  beforeAll(async () => {
+  async function migrate(direction: "up" | "down", count?: number) {
     const connection = await admin.connect();
     try {
-      const { rows: [database] } = await connection.query<{ name: string }>("SELECT current_database() AS name");
-      if (database?.name !== "argus_test") {
-        throw new Error("The connected database must be argus_test.");
-      }
-      await connection.query("CREATE SCHEMA " + schema);
-      schemaCreated = true;
-      await runner({
+      return await runner({
         dbClient: connection,
         dir: fileURLToPath(new URL("../../../../packages/database/migrations/", import.meta.url)),
         ignorePattern: "(?![^.].*\\.sql$).*",
         schema,
         migrationsSchema: schema,
         migrationsTable: "schema_migrations",
-        direction: "up",
+        direction,
+        count,
         singleTransaction: true,
         checkOrder: true,
         noLock: true,
@@ -131,6 +126,16 @@ export function createIntegrationContext() {
     } finally {
       connection.release();
     }
+  }
+
+  beforeAll(async () => {
+    const { rows: [database] } = await admin.query<{ name: string }>("SELECT current_database() AS name");
+    if (database?.name !== "argus_test") {
+      throw new Error("The connected database must be argus_test.");
+    }
+    await admin.query("CREATE SCHEMA " + schema);
+    schemaCreated = true;
+    await migrate("up");
 
     const { rows: [scope] } = await db.query<{ name: string }>("SELECT current_schema() AS name");
     if (scope?.name !== schema) throw new Error("The integration schema is not active.");
@@ -152,7 +157,7 @@ export function createIntegrationContext() {
 
   beforeEach(async () => {
     await db.query(
-      "TRUNCATE TABLE " + ["refresh_tokens", "auth_sessions", "auth_identities", "users"]
+      "TRUNCATE TABLE " + ["monitor_states", "monitors", "refresh_tokens", "auth_sessions", "auth_identities", "users"]
         .map((table) => schema + "." + table).join(", "),
     );
     await clearRedisKeys();
@@ -182,7 +187,7 @@ export function createIntegrationContext() {
 
   return {
     get app() { return app; },
-    db, redis, databaseUrl, redisUrl, logger, signingKey, schema, findCookieSession,
+    db, redis, databaseUrl, redisUrl, logger, signingKey, schema, findCookieSession, migrate,
     post: (path: string, options?: PostOptions) => authPost(app, path, options),
   };
 }

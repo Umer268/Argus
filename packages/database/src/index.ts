@@ -22,6 +22,16 @@ export {
   findRefreshTokenByHash,
   consumeRefreshToken,
 } from "./repositories/refresh-token.repository.js";
+export {
+  createMonitorWithState,
+  findMonitorById,
+  lockMonitorById,
+  listMonitorsByUser,
+  updateMonitorConfig,
+  setMonitorActive,
+  softDeleteMonitor,
+} from "./repositories/monitor.repository.js";
+export { findMonitorState, lockMonitorState, resetMonitorState } from "./repositories/monitor-state.repository.js";
 export type {
   AuthIdentity,
   CreateAuthIdentityInput,
@@ -30,3 +40,13 @@ export type {
   UserCredentials,
 } from "./types/auth.types.js";
 export type { AuthSession, RefreshToken } from "./types/session.types.js";
+export type {
+  Monitor,
+  MonitorState,
+  MonitorWithState,
+  MonitorStatus,
+  HttpMethod,
+  CreateMonitorInput,
+  UpdateMonitorInput,
+  MonitorListOptions,
+} from "./types/monitor.types.js";

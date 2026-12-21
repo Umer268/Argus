@@ -1,0 +1,31 @@
+import { json, Router } from "express";
+import { z } from "zod";
+import { requireAuth } from "../../middleware/auth.middleware.js";
+import { validateBody, validateParams, validateQuery } from "../../middleware/validate.middleware.js";
+import { createMonitorController } from "./monitor.controller.js";
+import {
+  createMonitorSchema,
+  listMonitorsQuerySchema,
+  monitorIdParamsSchema,
+  updateMonitorSchema,
+} from "./monitor.schemas.js";
+
+const parseJson = json({ limit: "100kb" });
+const validateMonitorId = validateParams(monitorIdParamsSchema);
+const validateEmptyBody = validateBody(z.strictObject({}).default({}));
+
+export function createMonitorRoutes(db: Parameters<typeof createMonitorController>[0]) {
+  const router = Router();
+  const controller = createMonitorController(db);
+
+  router.use(requireAuth);
+  router.post("/", parseJson, validateBody(createMonitorSchema), controller.createMonitor);
+  router.get("/", validateQuery(listMonitorsQuerySchema), controller.getMonitors);
+  router.get("/:monitorId", validateMonitorId, controller.getMonitor);
+  router.patch("/:monitorId", validateMonitorId, parseJson, validateBody(updateMonitorSchema), controller.updateMonitor);
+  router.post("/:monitorId/pause", validateMonitorId, parseJson, validateEmptyBody, controller.pauseMonitor);
+  router.post("/:monitorId/resume", validateMonitorId, parseJson, validateEmptyBody, controller.resumeMonitor);
+  router.delete("/:monitorId", validateMonitorId, controller.deleteMonitor);
+
+  return router;
+}
