@@ -25,6 +25,7 @@ export interface MonitorState {
   status: MonitorStatus;
   consecutive_failures: number;
   consecutive_successes: number;
+  failure_streak_started_at: Date | null;
   last_response_time_ms: number | null;
   last_status_code: number | null;
   last_processed_at: Date | null;

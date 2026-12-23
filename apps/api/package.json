@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "pnpm run test:unit && pnpm run test:integration",
     "test:unit": "vitest run tests/unit",
-    "test:integration": "pnpm --filter @argus/logger --filter @argus/database run build && vitest run --config vitest.integration.config.ts"
+    "test:integration": "pnpm --filter @argus/logger --filter @argus/database --filter @argus/queue run build && vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
     "@argus/database": "workspace:*",
@@ -27,6 +27,7 @@
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@argus/queue": "workspace:*",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.0",
     "@types/supertest": "^7.2.1",

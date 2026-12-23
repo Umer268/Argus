@@ -25,13 +25,47 @@ export {
 export {
   createMonitorWithState,
   findMonitorById,
+  findMonitorForCheck,
   lockMonitorById,
+  lockMonitorForCheck,
   listMonitorsByUser,
   updateMonitorConfig,
   setMonitorActive,
   softDeleteMonitor,
 } from "./repositories/monitor.repository.js";
-export { findMonitorState, lockMonitorState, resetMonitorState } from "./repositories/monitor-state.repository.js";
+export {
+  findMonitorState,
+  lockMonitorState,
+  lockMonitorStateForCheck,
+  resetMonitorState,
+  updateMonitorStateForCheck,
+} from "./repositories/monitor-state.repository.js";
+export { createIncident, findActiveIncident, resolveIncident } from "./repositories/incident.repository.js";
+export type { Incident, IncidentResolutionReason, CreateIncidentInput, CreateIncidentResult } from "./types/incident.types.js";
+export { insertMonitorCheck, findMonitorCheckBySlot } from "./repositories/monitor-check.repository.js";
+export type {
+  MonitorCheck,
+  CreateMonitorCheckInput,
+  MonitorCheckErrorType,
+  InsertMonitorCheckResult,
+} from "./types/monitor-check.types.js";
+export { findDueMonitorsForUpdate, updateNextCheckAt, type DueMonitor } from "./repositories/scheduler.repository.js";
+export {
+  insertOutboxEvent,
+  claimOutboxEvents,
+  markOutboxPublished,
+  recordOutboxFailure,
+  failExhaustedEvents,
+} from "./repositories/outbox.repository.js";
+export type {
+  OutboxPayload,
+  OutboxEvent,
+  ClaimedOutboxEvent,
+  InsertOutboxEventInput,
+  ClaimOutboxEventsOptions,
+  RecordOutboxFailureOptions,
+  FailExhaustedEventsOptions,
+} from "./types/outbox.types.js";
 export type {
   AuthIdentity,
   CreateAuthIdentityInput,

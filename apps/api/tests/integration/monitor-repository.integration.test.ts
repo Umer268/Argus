@@ -47,6 +47,7 @@ test("creates a monitor and state together with the database clock", async () =>
     status: "UNKNOWN",
     consecutive_failures: 0,
     consecutive_successes: 0,
+    failure_streak_started_at: null,
     last_response_time_ms: null,
     last_status_code: null,
     last_processed_at: null,

@@ -50,6 +50,7 @@ test("creates monitors and states with database-generated defaults", async () =>
     status: "UNKNOWN",
     consecutive_failures: 0,
     consecutive_successes: 0,
+    failure_streak_started_at: null,
     last_response_time_ms: null,
     last_status_code: null,
     last_processed_at: null,
@@ -130,15 +131,59 @@ test("creates the listing and partial scheduler indexes with the expected key or
   ]));
 });
 
-test("rolls back dependent tables first and reapplies both migrations", async () => {
+test("rolls back dependent tables first and reapplies the latest migrations", async () => {
   const userId = await insertUser();
-  const rollback = await migrate("down", 2);
-  expect(rollback.map(({ name }) => name)).toEqual(["006_create_monitor_states", "005_create_monitors"]);
-  const tables = "SELECT to_regclass('monitors') AS monitors, to_regclass('monitor_states') AS monitor_states";
-  expect((await db.query(tables)).rows).toEqual([{ monitors: null, monitor_states: null }]);
+  const migrations = [
+    "005_create_monitors", "006_create_monitor_states", "007_create_outbox_events", "008_create_monitor_checks",
+    "009_create_incidents", "010_add_monitor_state_failure_streak_started_at",
+  ];
+  const rollback = await migrate("down", migrations.length);
+  expect(rollback.map(({ name }) => name)).toEqual([...migrations].reverse());
+  const tables = `SELECT to_regclass('monitors') AS monitors, to_regclass('monitor_states') AS monitor_states,
+    to_regclass('outbox_events') AS outbox_events, to_regclass('monitor_checks') AS monitor_checks,
+    to_regclass('incidents') AS incidents`;
+  expect((await db.query(tables)).rows).toEqual([
+    { monitors: null, monitor_states: null, outbox_events: null, monitor_checks: null, incidents: null },
+  ]);
   expect((await db.query("SELECT id FROM users")).rows).toEqual([{ id: userId }]);
 
   const reapplied = await migrate("up");
-  expect(reapplied.map(({ name }) => name)).toEqual(["005_create_monitors", "006_create_monitor_states"]);
-  expect((await db.query(tables)).rows).toEqual([{ monitors: "monitors", monitor_states: "monitor_states" }]);
+  expect(reapplied.map(({ name }) => name)).toEqual(migrations);
+  expect((await db.query(tables)).rows).toEqual([
+    {
+      monitors: "monitors", monitor_states: "monitor_states", outbox_events: "outbox_events",
+      monitor_checks: "monitor_checks", incidents: "incidents",
+    },
+  ]);
+});
+
+test("rolls back incidents and the streak timestamp while preserving monitor health", async () => {
+  const monitor = await insertMonitor(await insertUser());
+  await db.query(
+    `INSERT INTO monitor_states (monitor_id, status, consecutive_failures, failure_streak_started_at)
+     VALUES ($1, 'DOWN', 4, NOW() - INTERVAL '1 minute')`,
+    [monitor.id],
+  );
+  await db.query(
+    `INSERT INTO incidents (monitor_id, config_version, started_at, failure_reason)
+     VALUES ($1, 1, NOW() - INTERVAL '1 minute', 'TIMEOUT')`,
+    [monitor.id],
+  );
+  const selectState = "SELECT * FROM monitor_states WHERE monitor_id = $1";
+
+  const rollback = await migrate("down", 2);
+  try {
+    expect(rollback.map(({ name }) => name)).toEqual(["010_add_monitor_state_failure_streak_started_at", "009_create_incidents"]);
+    expect((await db.query("SELECT to_regclass('incidents') AS incidents")).rows).toEqual([{ incidents: null }]);
+    const { rows: [state] } = await db.query(selectState, [monitor.id]);
+    expect(state).toMatchObject({ status: "DOWN", consecutive_failures: 4 });
+    expect(state).not.toHaveProperty("failure_streak_started_at");
+  } finally {
+    await migrate("up");
+  }
+
+  expect((await db.query(selectState, [monitor.id])).rows[0]).toMatchObject({
+    status: "DOWN", consecutive_failures: 4, failure_streak_started_at: null,
+  });
+  expect((await db.query("SELECT id FROM incidents")).rowCount).toBe(0);
 });

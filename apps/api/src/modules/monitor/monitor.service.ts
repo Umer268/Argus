@@ -4,7 +4,9 @@ import {
   findMonitorState,
   listMonitorsByUser,
   lockMonitorById,
+  lockMonitorState,
   resetMonitorState,
+  resolveIncident,
   setMonitorActive,
   softDeleteMonitor,
   updateMonitorConfig,
@@ -23,6 +25,16 @@ function requireMonitor<T extends Monitor>(monitor: T | null): T {
     throw new MonitorNotFoundError();
   }
   return monitor;
+}
+
+async function resetHealthAndCloseIncident(
+  client: Parameters<typeof resetMonitorState>[0],
+  monitorId: string,
+  reason: "CONFIGURATION_CHANGED" | "MONITOR_RESUMED",
+): Promise<MonitorState> {
+  const state = await resetMonitorState(client, monitorId, { clearMeasurements: reason === "CONFIGURATION_CHANGED" });
+  await resolveIncident(client, monitorId, reason);
+  return state;
 }
 
 export function createMonitor(
@@ -59,7 +71,7 @@ export async function updateMonitor(
     const previous = requireMonitor(await lockMonitorById(client, userId, monitorId));
     const monitor = requireMonitor(await updateMonitorConfig(client, userId, monitorId, input));
     const state = monitor.config_version !== previous.config_version
-      ? await resetMonitorState(client, monitorId, { clearMeasurements: true })
+      ? await resetHealthAndCloseIncident(client, monitorId, "CONFIGURATION_CHANGED")
       : await findMonitorState(client, monitorId);
     return { ...monitor, state };
   });
@@ -78,7 +90,7 @@ async function changeMonitorActivation(
       ? requireMonitor(await setMonitorActive(client, userId, monitorId, isActive))
       : previous;
     const state = changed && isActive
-      ? await resetMonitorState(client, monitorId, { clearMeasurements: false })
+      ? await resetHealthAndCloseIncident(client, monitorId, "MONITOR_RESUMED")
       : await findMonitorState(client, monitorId);
     return { ...monitor, state };
   });
@@ -92,8 +104,11 @@ export function resumeMonitor(pool: DatabasePool, userId: string, monitorId: str
   return changeMonitorActivation(pool, userId, monitorId, true);
 }
 
-export async function deleteMonitor(db: Parameters<typeof softDeleteMonitor>[0], userId: string, monitorId: string): Promise<void> {
-  if (!(await softDeleteMonitor(db, userId, monitorId))) {
-    throw new MonitorNotFoundError();
-  }
+export async function deleteMonitor(pool: DatabasePool, userId: string, monitorId: string): Promise<void> {
+  await withTransaction(pool, async (client) => {
+    requireMonitor(await lockMonitorById(client, userId, monitorId));
+    await lockMonitorState(client, monitorId);
+    if (!(await softDeleteMonitor(client, userId, monitorId))) throw new MonitorNotFoundError();
+    await resolveIncident(client, monitorId, "MONITOR_DELETED");
+  });
 }

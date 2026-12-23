@@ -1,0 +1,19 @@
+{
+  "name": "@argus/outbox-publisher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @argus/logger --filter @argus/database --filter @argus/queue run build && tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@argus/database": "workspace:*",
+    "@argus/logger": "workspace:*",
+    "@argus/queue": "workspace:*",
+    "dotenv": "^18.0.0",
+    "zod": "^4.0.0"
+  }
+}

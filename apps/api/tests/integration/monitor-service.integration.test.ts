@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { createUser, findMonitorState } from "@argus/database";
+import { createIncident, createUser, findActiveIncident, findMonitorState, withTransaction } from "@argus/database";
 import type { Request, Response } from "express";
 import { expect, test, vi } from "vitest";
 import { createErrorMiddleware } from "../../src/middleware/error.middleware.js";
@@ -31,10 +31,18 @@ function createOwner(email = "monitor-owner@example.test") {
 async function recordFailedCheck(monitorId: string) {
   await db.query(
     `UPDATE monitor_states SET status = 'DOWN', consecutive_failures = 3, consecutive_successes = 1,
-       last_response_time_ms = 125, last_status_code = 503,
+       failure_streak_started_at = $2, last_response_time_ms = 125, last_status_code = 503,
        last_checked_at = $2, last_processed_at = $2, updated_at = $2 WHERE monitor_id = $1`,
     [monitorId, recordedAt],
   );
+}
+
+async function openFixtureIncident(monitorId: string, configVersion: number) {
+  const result = await withTransaction(db, (client) => createIncident(client, {
+    monitor_id: monitorId, config_version: configVersion, started_at: recordedAt, failure_reason: "UNEXPECTED_STATUS",
+  }));
+  if (result.status !== "created") throw new Error("Expected an active fixture incident");
+  return result.incident;
 }
 
 test("creates a monitor with UNKNOWN state and the requested initial activation", async () => {
@@ -64,7 +72,7 @@ test("retrieves paginated owner monitors together with their state", async () =>
   expect(await getMonitors(db, owner.id, firstPage)).toEqual([second]);
   const secondPage = listMonitorsQuerySchema.parse({ limit: "1", offset: "1" });
   const firstMonitor = await getMonitor(db, owner.id, first.id);
-  expect(firstMonitor.state).toMatchObject({ status: "DOWN", last_status_code: 503 });
+  expect(firstMonitor.state).toMatchObject({ status: "DOWN", last_status_code: 503, failure_streak_started_at: recordedAt });
   expect(await getMonitors(db, owner.id, secondPage)).toEqual([firstMonitor]);
 });
 
@@ -91,6 +99,7 @@ test("preserves health for name-only updates and unchanged execution settings", 
   const owner = await createOwner();
   const monitor = await createMonitor(db, owner.id, createMonitorSchema.parse(monitorInput));
   await recordFailedCheck(monitor.id);
+  const incident = await openFixtureIncident(monitor.id, monitor.config_version);
   const before = await getMonitor(db, owner.id, monitor.id);
 
   const renamed = await updateMonitor(db, owner.id, monitor.id, updateMonitorSchema.parse({ name: " New name " }));
@@ -100,6 +109,7 @@ test("preserves health for name-only updates and unchanged execution settings", 
   const repeated = await updateMonitor(db, owner.id, monitor.id, { interval_seconds: before.interval_seconds });
   expect(repeated.config_version).toBe(1);
   expect(repeated.state).toEqual(before.state);
+  expect(await findActiveIncident(db, monitor.id)).toEqual(incident);
 });
 
 test("execution changes increment the version and clear live measurements", async () => {
@@ -116,6 +126,7 @@ test("execution changes increment the version and clear live measurements", asyn
     status: "UNKNOWN",
     consecutive_failures: 0,
     consecutive_successes: 0,
+    failure_streak_started_at: null,
     last_response_time_ms: null,
     last_status_code: null,
     last_processed_at: null,
@@ -145,6 +156,7 @@ test("pauses and resumes idempotently, resetting health only on a transition to 
     status: "UNKNOWN",
     consecutive_failures: 0,
     consecutive_successes: 0,
+    failure_streak_started_at: null,
     updated_at: expect.any(Date),
   });
 
@@ -171,6 +183,7 @@ test("rolls back configuration and resumption when resetting state fails", async
   const owner = await createOwner();
   const monitor = await createMonitor(db, owner.id, createMonitorSchema.parse({ ...monitorInput, is_active: false }));
   await recordFailedCheck(monitor.id);
+  const incident = await openFixtureIncident(monitor.id, monitor.config_version);
   const before = await getMonitor(db, owner.id, monitor.id);
   await db.query("ALTER TABLE monitor_states ADD CONSTRAINT reject_reset CHECK (status <> 'UNKNOWN') NOT VALID");
 
@@ -179,12 +192,32 @@ test("rolls back configuration and resumption when resetting state fails", async
       code: "23514", constraint: "reject_reset",
     });
     expect(await getMonitor(db, owner.id, monitor.id)).toEqual(before);
+    expect(await findActiveIncident(db, monitor.id)).toEqual(incident);
     await expect(resumeMonitor(db, owner.id, monitor.id)).rejects.toMatchObject({
       code: "23514", constraint: "reject_reset",
     });
     expect(await getMonitor(db, owner.id, monitor.id)).toEqual(before);
   } finally {
     await db.query("ALTER TABLE monitor_states DROP CONSTRAINT reject_reset");
+  }
+});
+
+test("rolls back a configuration change and deletion when closing the active incident fails", async () => {
+  const owner = await createOwner();
+  const monitor = await createMonitor(db, owner.id, createMonitorSchema.parse(monitorInput));
+  await recordFailedCheck(monitor.id);
+  const incident = await openFixtureIncident(monitor.id, monitor.config_version);
+  const before = await getMonitor(db, owner.id, monitor.id);
+  await db.query("ALTER TABLE incidents ADD CONSTRAINT reject_closure CHECK (resolved_at IS NULL) NOT VALID");
+  try {
+    await expect(updateMonitor(db, owner.id, monitor.id, { interval_seconds: 90 }))
+      .rejects.toMatchObject({ code: "23514", constraint: "reject_closure" });
+    expect(await getMonitor(db, owner.id, monitor.id)).toEqual(before);
+    await expect(deleteMonitor(db, owner.id, monitor.id)).rejects.toMatchObject({ code: "23514", constraint: "reject_closure" });
+    expect(await getMonitor(db, owner.id, monitor.id)).toEqual(before);
+    expect(await findActiveIncident(db, monitor.id)).toEqual(incident);
+  } finally {
+    await db.query("ALTER TABLE incidents DROP CONSTRAINT reject_closure");
   }
 });
 

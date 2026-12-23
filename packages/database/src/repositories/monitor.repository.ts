@@ -15,7 +15,7 @@ const monitorColumns = `m.id, m.user_id, m.name, m.url, m.method, m.interval_sec
   m.config_version, m.deleted_at, m.created_at, m.updated_at`;
 const ownedMonitor = "m.user_id = $1 AND m.id = $2 AND m.deleted_at IS NULL";
 const selectMonitorsWithState = `SELECT ${monitorColumns}, s.monitor_id, s.status,
-  s.consecutive_failures, s.consecutive_successes, s.last_response_time_ms, s.last_status_code,
+  s.consecutive_failures, s.consecutive_successes, s.failure_streak_started_at, s.last_response_time_ms, s.last_status_code,
   s.last_processed_at, s.last_checked_at, s.updated_at AS state_updated_at
   FROM monitors AS m LEFT JOIN monitor_states AS s ON s.monitor_id = m.id`;
 
@@ -35,13 +35,13 @@ type MonitorWithStateRow = Monitor & (JoinedState | { [K in keyof JoinedState]: 
 
 function toMonitorWithState(row: MonitorWithStateRow): MonitorWithState {
   const {
-    monitor_id, status, consecutive_failures, consecutive_successes, last_response_time_ms,
+    monitor_id, status, consecutive_failures, consecutive_successes, failure_streak_started_at, last_response_time_ms,
     last_status_code, last_processed_at, last_checked_at, state_updated_at, ...monitor
   } = row;
   return {
     ...monitor,
     state: monitor_id === null ? null : {
-      monitor_id, status, consecutive_failures, consecutive_successes, last_response_time_ms,
+      monitor_id, status, consecutive_failures, consecutive_successes, failure_streak_started_at, last_response_time_ms,
       last_status_code, last_processed_at, last_checked_at, updated_at: state_updated_at,
     },
   };
@@ -83,6 +83,29 @@ export async function findMonitorById(
     [userId, monitorId],
   );
   return rows[0] ? toMonitorWithState(rows[0]) : null;
+}
+
+type MonitorLifecycle = Pick<Monitor, "id" | "config_version" | "is_active" | "deleted_at">;
+type MonitorCheckConfiguration = MonitorLifecycle & Pick<Monitor, "url" | "method" | "timeout_ms" | "expected_status">;
+type MonitorHealthConfiguration = MonitorLifecycle & Pick<Monitor, "failure_threshold" | "recovery_threshold">;
+const monitorLifecycleColumns = "id, config_version, is_active, deleted_at";
+
+/** Read the configuration for a system monitoring job. */
+export async function findMonitorForCheck(db: Pick<Pool, "query">, monitorId: string): Promise<MonitorCheckConfiguration | null> {
+  const { rows } = await db.query<MonitorCheckConfiguration>(
+    `SELECT ${monitorLifecycleColumns}, url, method, timeout_ms, expected_status FROM monitors WHERE id = $1`,
+    [monitorId],
+  );
+  return rows[0] ?? null;
+}
+
+/** Lock a monitor, including soft-deleted rows, before processing a completed check. */
+export async function lockMonitorForCheck(client: PoolClient, monitorId: string): Promise<MonitorHealthConfiguration | null> {
+  const { rows } = await client.query<MonitorHealthConfiguration>(
+    `SELECT ${monitorLifecycleColumns}, failure_threshold, recovery_threshold FROM monitors WHERE id = $1 FOR UPDATE`,
+    [monitorId],
+  );
+  return rows[0] ?? null;
 }
 
 /** Call inside a transaction before reading or locking the monitor's state. */
