@@ -1,13 +1,19 @@
 import {
   createIncident,
+  createNotification,
+  findUserById,
   insertMonitorCheck,
+  insertOutboxEvent,
   lockMonitorForCheck,
   lockMonitorStateForCheck,
   resolveIncident,
   updateMonitorStateForCheck,
   withTransaction,
+  type Incident,
+  type MonitorCheckErrorType,
+  type NotificationEventType,
 } from "@argus/database";
-import type { CheckScheduledJob } from "@argus/queue";
+import { INCIDENT_OPENED, INCIDENT_RESOLVED, type CheckScheduledJob } from "@argus/queue";
 import { evaluateMonitorHealth } from "./health/health-state.machine.js";
 import type { HttpCheckResult } from "./http/http.types.js";
 
@@ -18,6 +24,35 @@ interface CompletedMeasurement extends CheckScheduledJob {
   outboxEventId: string;
   workerId: string;
   result: CompletedCheck;
+}
+
+async function createIncidentNotification(
+  client: Parameters<typeof createNotification>[0],
+  ownerId: string,
+  incident: Incident,
+  eventType: NotificationEventType,
+  failureReason?: MonitorCheckErrorType,
+): Promise<void> {
+  const owner = await findUserById(client, ownerId);
+  if (!owner) throw new Error("Cannot create a notification without a monitor owner");
+
+  const notification = await createNotification(client, {
+    incident_id: incident.id,
+    event_type: eventType,
+    recipient: owner.email,
+    template_data: {
+      monitorId: incident.monitor_id,
+      startedAt: incident.started_at.toISOString(),
+      detectedAt: incident.detected_at.toISOString(),
+      resolvedAt: incident.resolved_at?.toISOString() ?? null,
+      failureReason,
+    },
+  });
+  await insertOutboxEvent(client, {
+    event_type: eventType === "OPENED" ? INCIDENT_OPENED : INCIDENT_RESOLVED,
+    deduplication_key: notification.id,
+    payload: { incidentId: incident.id, notificationId: notification.id },
+  });
 }
 
 export async function storeMonitorResult(
@@ -78,7 +113,7 @@ export async function storeMonitorResult(
     });
     signal.throwIfAborted();
 
-    if (health.transitionIntent === "INCIDENT_OPENED") {
+    if (health.transitionIntent === INCIDENT_OPENED) {
       if (result.isSuccess || streakStartedAt === null) throw new Error("Incident opening requires a failure streak");
       const incident = await createIncident(client, {
         monitor_id: monitorId,
@@ -87,9 +122,11 @@ export async function storeMonitorResult(
         failure_reason: result.errorType,
       });
       if (incident.status === "conflict") throw new Error("Cannot open a second active incident");
-    } else if (health.transitionIntent === "INCIDENT_RESOLVED") {
+      await createIncidentNotification(client, monitor.user_id, incident.incident, "OPENED", result.errorType);
+    } else if (health.transitionIntent === INCIDENT_RESOLVED) {
       const incident = await resolveIncident(client, monitorId, "RECOVERED");
       if (!incident) throw new Error("Cannot recover a monitor without an active incident");
+      await createIncidentNotification(client, monitor.user_id, incident, "RESOLVED");
     }
 
     signal.throwIfAborted();

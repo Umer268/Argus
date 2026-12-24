@@ -135,15 +135,16 @@ test("rolls back dependent tables first and reapplies the latest migrations", as
   const userId = await insertUser();
   const migrations = [
     "005_create_monitors", "006_create_monitor_states", "007_create_outbox_events", "008_create_monitor_checks",
-    "009_create_incidents", "010_add_monitor_state_failure_streak_started_at",
+    "009_create_incidents", "010_add_monitor_state_failure_streak_started_at", "011_create_notifications",
+    "012_add_notification_delivery_state",
   ];
   const rollback = await migrate("down", migrations.length);
   expect(rollback.map(({ name }) => name)).toEqual([...migrations].reverse());
   const tables = `SELECT to_regclass('monitors') AS monitors, to_regclass('monitor_states') AS monitor_states,
     to_regclass('outbox_events') AS outbox_events, to_regclass('monitor_checks') AS monitor_checks,
-    to_regclass('incidents') AS incidents`;
+    to_regclass('incidents') AS incidents, to_regclass('notifications') AS notifications`;
   expect((await db.query(tables)).rows).toEqual([
-    { monitors: null, monitor_states: null, outbox_events: null, monitor_checks: null, incidents: null },
+    { monitors: null, monitor_states: null, outbox_events: null, monitor_checks: null, incidents: null, notifications: null },
   ]);
   expect((await db.query("SELECT id FROM users")).rows).toEqual([{ id: userId }]);
 
@@ -152,7 +153,7 @@ test("rolls back dependent tables first and reapplies the latest migrations", as
   expect((await db.query(tables)).rows).toEqual([
     {
       monitors: "monitors", monitor_states: "monitor_states", outbox_events: "outbox_events",
-      monitor_checks: "monitor_checks", incidents: "incidents",
+      monitor_checks: "monitor_checks", incidents: "incidents", notifications: "notifications",
     },
   ]);
 });
@@ -171,9 +172,12 @@ test("rolls back incidents and the streak timestamp while preserving monitor hea
   );
   const selectState = "SELECT * FROM monitor_states WHERE monitor_id = $1";
 
-  const rollback = await migrate("down", 2);
+  const rollback = await migrate("down", 4);
   try {
-    expect(rollback.map(({ name }) => name)).toEqual(["010_add_monitor_state_failure_streak_started_at", "009_create_incidents"]);
+    expect(rollback.map(({ name }) => name)).toEqual([
+      "012_add_notification_delivery_state", "011_create_notifications", "010_add_monitor_state_failure_streak_started_at",
+      "009_create_incidents",
+    ]);
     expect((await db.query("SELECT to_regclass('incidents') AS incidents")).rows).toEqual([{ incidents: null }]);
     const { rows: [state] } = await db.query(selectState, [monitor.id]);
     expect(state).toMatchObject({ status: "DOWN", consecutive_failures: 4 });
@@ -186,4 +190,21 @@ test("rolls back incidents and the streak timestamp while preserving monitor hea
     status: "DOWN", consecutive_failures: 4, failure_streak_started_at: null,
   });
   expect((await db.query("SELECT id FROM incidents")).rowCount).toBe(0);
+});
+
+test("applies the notification migration without backfilling historical incidents", async () => {
+  const monitor = await insertMonitor(await insertUser());
+  await migrate("down", 2);
+  try {
+    await db.query(
+      `INSERT INTO incidents (monitor_id, config_version, started_at, failure_reason, resolved_at, resolution_reason)
+       VALUES ($1, 1, NOW() - INTERVAL '1 minute', 'TIMEOUT', NOW(), 'RECOVERED')`,
+      [monitor.id],
+    );
+  } finally {
+    await migrate("up");
+  }
+  expect((await db.query("SELECT id FROM incidents")).rowCount).toBe(1);
+  expect((await db.query("SELECT id FROM notifications")).rowCount).toBe(0);
+  expect((await db.query("SELECT id FROM outbox_events")).rowCount).toBe(0);
 });

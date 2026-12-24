@@ -80,8 +80,8 @@ async function databaseTime() {
 test("routes scheduled and incident events to their queues using the event UUIDs and minimal payloads", async () => {
   const { queues, transport } = await openPublisher();
   const checkPayload = scheduledPayload();
-  const openedPayload = { incidentId: randomUUID() };
-  const resolvedPayload = { incidentId: randomUUID() };
+  const openedPayload = { incidentId: randomUUID(), notificationId: randomUUID() };
+  const resolvedPayload = { incidentId: randomUUID(), notificationId: randomUUID() };
   const events = await Promise.all([
     insert(CHECK_SCHEDULED, { ...checkPayload, url: "https://private.example.test", credentials: "ignored" }),
     insert(INCIDENT_OPENED, { ...openedPayload, claim_token: "ignored" }),
@@ -107,11 +107,13 @@ test("routes scheduled and incident events to their queues using the event UUIDs
     },
   });
   expect(await queues.notification.getJob(opened.id)).toMatchObject({
-    id: opened.id, name: INCIDENT_OPENED, data: openedPayload, opts: { removeOnComplete: false, removeOnFail: false },
+    id: opened.id, name: INCIDENT_OPENED, data: openedPayload,
+    opts: { attempts: 5, backoff: { type: "exponential", delay: 5000 }, removeOnComplete: false, removeOnFail: false },
   });
   expect(await queues.notification.getJob(resolved.id)).toMatchObject({ id: resolved.id, name: INCIDENT_RESOLVED, data: resolvedPayload });
   expect((await queues.monitoring.getJob(check.id))?.data).toEqual(checkPayload);
   expect((await queues.notification.getJob(opened.id))?.data).toEqual(openedPayload);
+  expect((await queues.notification.getJob(resolved.id))?.data).toEqual(resolvedPayload);
   expect(await queues.monitoring.getWaitingCount()).toBe(1);
   expect(await queues.notification.getWaitingCount()).toBe(2);
   for (const { id } of events) {
@@ -158,11 +160,15 @@ test("releases the claim and schedules a retry when Redis disconnects before enq
 test("marks malformed payloads and unsupported events permanently failed without queuing them", async () => {
   const { queues, transport } = await openPublisher();
   const malformed = await insert(CHECK_SCHEDULED, { ...scheduledPayload(), scheduledAt: "sensitive invalid input" });
+  const missingNotification = await insert(INCIDENT_OPENED, { incidentId: randomUUID() });
   const unsupported = await insert("UNSUPPORTED", { secret: "sensitive invalid input" });
   expect(await runPublisherIteration(db, transport, options, logger)).toMatchObject({
-    claimed: 2, published: 0, infrastructureFailure: false,
+    claimed: 3, published: 0, infrastructureFailure: false,
   });
   expect(await readEvent(malformed.id)).toMatchObject({
+    attempts: 1, published_at: null, failed_at: expect.any(Date), last_error: "Invalid outbox event payload",
+  });
+  expect(await readEvent(missingNotification.id)).toMatchObject({
     attempts: 1, published_at: null, failed_at: expect.any(Date), last_error: "Invalid outbox event payload",
   });
   expect(await readEvent(unsupported.id)).toMatchObject({

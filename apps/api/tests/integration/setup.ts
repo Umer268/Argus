@@ -158,7 +158,7 @@ export function createIntegrationContext() {
   beforeEach(async () => {
     await db.query(
       "TRUNCATE TABLE " + [
-        "incidents", "monitor_checks", "outbox_events", "monitor_states", "monitors",
+        "notifications", "incidents", "monitor_checks", "outbox_events", "monitor_states", "monitors",
         "refresh_tokens", "auth_sessions", "auth_identities", "users",
       ]
         .map((table) => schema + "." + table).join(", "),

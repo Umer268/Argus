@@ -42,6 +42,31 @@ export {
 } from "./repositories/monitor-state.repository.js";
 export { createIncident, findActiveIncident, resolveIncident } from "./repositories/incident.repository.js";
 export type { Incident, IncidentResolutionReason, CreateIncidentInput, CreateIncidentResult } from "./types/incident.types.js";
+export {
+  createNotification,
+  findNotificationById,
+  findNotificationByIncidentEvent,
+  claimNotification,
+  markNotificationSent,
+  recordNotificationFailure,
+  suppressNotification,
+  finalizeExhaustedNotifications,
+  NOTIFICATION_RETRY_WINDOW_MS,
+} from "./repositories/notification.repository.js";
+export type {
+  Notification,
+  NotificationStatus,
+  NotificationEventType,
+  NotificationChannel,
+  CreateNotificationInput,
+  NotificationTemplateData,
+  PreparedNotificationEmail,
+  ClaimedNotification,
+  NotificationAttemptLimits,
+  ClaimNotificationOptions,
+  RecordNotificationFailureOptions,
+  FinalizeExhaustedNotificationsOptions,
+} from "./types/notification.types.js";
 export { insertMonitorCheck, findMonitorCheckBySlot } from "./repositories/monitor-check.repository.js";
 export type {
   MonitorCheck,

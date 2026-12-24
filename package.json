@@ -4,8 +4,8 @@
   "private": true,
   "scripts": {
     "db:migrate": "tsx packages/database/scripts/migrate.ts",
-    "test:unit": "pnpm --filter @argus/api --filter @argus/monitor-worker run test:unit",
-    "test:integration": "pnpm --filter @argus/api run test:integration"
+    "test:unit": "pnpm --filter @argus/api --filter @argus/monitor-worker --filter @argus/notification-worker run test:unit",
+    "test:integration": "pnpm --filter @argus/api run test:integration && pnpm --filter @argus/notification-worker run test:integration"
   },
   "type": "module",
   "devDependencies": {

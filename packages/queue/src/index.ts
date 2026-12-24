@@ -9,7 +9,7 @@ export const QUEUE_PREFIX = "argus";
 export const CHECK_SCHEDULED = "CHECK_SCHEDULED";
 export const INCIDENT_OPENED = "INCIDENT_OPENED";
 export const INCIDENT_RESOLVED = "INCIDENT_RESOLVED";
-export { UnrecoverableError } from "bullmq";
+export { DelayedError, UnrecoverableError } from "bullmq";
 
 export const outboxJobIdSchema = z.uuid();
 export const checkScheduledJobSchema = z.object({
@@ -18,7 +18,7 @@ export const checkScheduledJobSchema = z.object({
     "Expected a UTC scheduled slot with at most six fractional digits"),
   configVersion: z.number().int().positive(),
 });
-export const incidentNotificationJobSchema = z.object({ incidentId: z.uuid() });
+export const incidentNotificationJobSchema = z.object({ incidentId: z.uuid(), notificationId: z.uuid() });
 
 export type CheckScheduledJob = z.infer<typeof checkScheduledJobSchema>;
 export type IncidentNotificationJob = z.infer<typeof incidentNotificationJobSchema>;
@@ -94,6 +94,32 @@ export function createMonitoringQueue(connection: IRedisClient, prefix = QUEUE_P
 export function createNotificationQueue(connection: IRedisClient, prefix = QUEUE_PREFIX) {
   return new Queue<IncidentNotificationJob, unknown, IncidentNotificationJobName>(NOTIFICATION_QUEUE, {
     ...producerQueueOptions, connection, prefix,
+    defaultJobOptions: {
+      ...producerQueueOptions.defaultJobOptions,
+      // Delivery retries are scheduled by the worker. BullMQ retries recover infrastructure failures.
+      attempts: 5,
+      backoff: { type: "exponential", delay: 5_000 },
+    },
+  });
+}
+
+export interface NotificationWorkerOptions extends MonitoringWorkerOptions {
+  rateLimitMax: number;
+  rateLimitDurationMs: number;
+  maxStalledCount: number;
+}
+
+export function createNotificationWorker<Result>(
+  connection: IRedisClient,
+  processor: Processor<unknown, Result>,
+  { name, concurrency, lockDuration, stalledInterval, prefix = QUEUE_PREFIX, rateLimitMax, rateLimitDurationMs,
+    maxStalledCount }: NotificationWorkerOptions,
+) {
+  return new Worker<unknown, Result>(NOTIFICATION_QUEUE, processor, {
+    connection, name, concurrency, lockDuration, stalledInterval, prefix, maxStalledCount,
+    lockRenewTime: Math.floor(lockDuration / 2),
+    limiter: { max: rateLimitMax, duration: rateLimitDurationMs },
+    autorun: false,
   });
 }
 
