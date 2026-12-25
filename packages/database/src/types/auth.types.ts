@@ -12,6 +12,8 @@ export interface UserCredentials {
   id: string;
   email: string;
   password_hash: string | null;
+  email_verified_at: Date | null;
+  auth_version: number;
 }
 
 export interface CreateUserInput {

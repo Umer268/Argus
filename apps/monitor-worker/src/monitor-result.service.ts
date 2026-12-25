@@ -1,4 +1,5 @@
 import {
+  ArchivedMonitorCheckError,
   createIncident,
   createNotification,
   findUserById,
@@ -59,7 +60,7 @@ export async function storeMonitorResult(
   db: DatabasePool,
   measurement: CompletedMeasurement,
   signal: AbortSignal,
-): Promise<"stored" | "historical" | "duplicate" | "missing"> {
+): Promise<"stored" | "historical" | "duplicate" | "missing" | "archived"> {
   const { monitorId, scheduledAt, configVersion, outboxEventId, workerId, result } = measurement;
   signal.throwIfAborted();
   return withTransaction(db, async (client) => {
@@ -130,6 +131,9 @@ export async function storeMonitorResult(
     }
 
     signal.throwIfAborted();
-    return "stored";
+    return "stored" as const;
+  }).catch((error: unknown) => {
+    if (error instanceof ArchivedMonitorCheckError) return "archived" as const;
+    throw error;
   });
 }

@@ -24,7 +24,7 @@ afterEach(() => vi.useRealTimers());
 async function makeOwner(email = "analytics-owner@example.test") {
   const user = await createUser(db, { name: "Analytics Owner", email });
   const { generateAccessToken } = await import("../../src/modules/auth/auth.token.js");
-  return { id: user.id, authorization: "Bearer " + await generateAccessToken(user.id) };
+  return { id: user.id, authorization: "Bearer " + await generateAccessToken(user.id, 1) };
 }
 
 function makeMonitor(ownerId: string) {

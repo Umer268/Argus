@@ -36,6 +36,12 @@ export function createAuthRateLimiters(redis: RateLimitRedis, otpIpLimit: Pick<R
     requestSignupOtpIp: createRateLimiter(redis, {
       namespace: "auth:signup:otp:ip", ...otpIpLimit, identifier: ipIdentifier,
     }),
+    forgotPasswordIp: createRateLimiter(redis, {
+      namespace: "auth:password-reset:issuance:ip", ...otpIpLimit, identifier: ipIdentifier,
+    }),
+    resetPasswordIp: createRateLimiter(redis, {
+      namespace: "auth:password-reset:verification:ip", maxRequests: 50, windowMs: 15 * minute, identifier: ipIdentifier,
+    }),
     signup: createRateLimiter(redis, authRateLimitConfig.signup),
     loginIp: createRateLimiter(redis, authRateLimitConfig.loginIp),
     loginEmail: createRateLimiter(redis, authRateLimitConfig.loginEmail),

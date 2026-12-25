@@ -1,8 +1,9 @@
 import { findIdentityByProvider } from "@argus/database";
 import { LoginTicket, OAuth2Client, type VerifyIdTokenOptions } from "google-auth-library";
+import supertest from "supertest";
 import { expect, test, vi } from "vitest";
 import {
-  challengeCookieName, createIntegrationContext, googleClientId, hasRefreshCookie, responseCookie,
+  authPath, challengeCookieName, createIntegrationContext, googleClientId, hasRefreshCookie, responseCookie,
 } from "./setup.js";
 
 const api = createIntegrationContext();
@@ -78,6 +79,8 @@ test("verified Google signup persists a Google identity and sets a refresh cooki
   expect(identity?.user_id).toBe(response.body.user.id);
   const { session } = await api.findCookieSession(responseCookie(response).value);
   expect(session.user_id).toBe(response.body.user.id);
+  await supertest(api.app).get(authPath + "/me").set("Authorization", "Bearer " + response.body.accessToken)
+    .expect(200, response.body.user);
   expect(responseCookie(response, challengeCookieName).expires?.getTime()).toBe(0);
   expect(await api.redis.exists(issued.redisKey)).toBe(0);
 });

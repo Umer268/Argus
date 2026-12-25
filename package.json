@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "db:migrate": "tsx packages/database/scripts/migrate.ts",
+    "retention:run": "pnpm --filter @argus/scheduler... run build && node apps/scheduler/dist/retention.js",
     "test:unit": "pnpm --filter @argus/api --filter @argus/email --filter @argus/monitor-worker --filter @argus/notification-worker run test:unit",
     "test:integration": "pnpm --filter @argus/api run test:integration && pnpm --filter @argus/notification-worker run test:integration"
   },

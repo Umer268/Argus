@@ -178,26 +178,37 @@ test("treats a duplicate scheduled slot as a successful no-op before HTTP", asyn
   expect((await db.query("SELECT id FROM monitor_checks")).rowCount).toBe(1);
 });
 
-test("concurrent copies of a slot store one immutable result", async () => {
-  const bothStarted = deferred();
+test("two workers racing the same failed slot persist one check, incident, and notification intent", async () => {
+  await db.query("UPDATE monitors SET failure_threshold = 1 WHERE id = $1", [monitor.id]);
   const finish = deferred();
-  let starts = 0;
+  const failure: HttpCheckResult = {
+    ...timing, kind: "failed", statusCode: 503, responseSizeBytes: 10, isSuccess: false,
+    errorType: "UNEXPECTED_STATUS", errorMessage: "Unexpected HTTP status",
+  };
   const execute = vi.fn<typeof executeHttpCheck>().mockImplementation(async () => {
-    if (++starts === 2) bothStarted.resolve();
     await finish.promise;
-    return success;
+    return failure;
   });
-  await openWorker(execute);
+  const { workerId: first } = await openWorker(execute, { concurrency: 1 });
+  const { workerId: second } = await openWorker(execute, { concurrency: 1 });
   const jobs = await Promise.all([addCheck(), addCheck()]);
   try {
-    await bothStarted.promise;
+    await expect.poll(() => execute.mock.calls.length, waitOptions).toBe(2);
   } finally {
     finish.resolve();
   }
   const results = await Promise.all(jobs.map((job) => waitForState(job)));
   expect(results.map((job) => job.returnvalue)).toEqual(expect.arrayContaining([{ status: "duplicate" }, { status: "stored" }]));
-  expect(await findMonitorState(db, monitor.id)).toMatchObject({ consecutive_successes: 1 });
-  expect((await db.query("SELECT id FROM monitor_checks")).rowCount).toBe(1);
+  expect(await findMonitorState(db, monitor.id)).toMatchObject({ status: "DOWN", consecutive_failures: 1 });
+  const check = await findMonitorCheckBySlot(db, monitor.id, scheduledAt);
+  expect([first, second]).toContain(check?.worker_id);
+  expect((await db.query("SELECT id FROM monitor_checks")).rows).toEqual([{ id: check?.id }]);
+  const { rows: incidents } = await db.query("SELECT id FROM incidents WHERE monitor_id = $1", [monitor.id]);
+  expect(incidents).toHaveLength(1);
+  const { rows: notices } = await db.query("SELECT id, incident_id, event_type FROM notifications");
+  expect(notices).toEqual([{ id: expect.any(String), incident_id: incidents[0].id, event_type: "OPENED" }]);
+  expect((await db.query("SELECT event_type, deduplication_key FROM outbox_events")).rows)
+    .toEqual([{ event_type: "INCIDENT_OPENED", deduplication_key: notices[0].id }]);
 });
 
 test("skips missing, paused, deleted, and obsolete monitor jobs before executing HTTP", async () => {

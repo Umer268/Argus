@@ -12,7 +12,7 @@ import {
 } from "../../src/modules/auth/email-verification/email-verification.repository.js";
 import { createEmailVerificationService, type EmailVerificationSettings } from
   "../../src/modules/auth/email-verification/email-verification.service.js";
-import { createIntegrationContext, hasRefreshCookie } from "./setup.js";
+import { createIntegrationContext, hasRefreshCookie, responseCookie } from "./setup.js";
 
 const email = "verification-owner@example.test";
 const otherEmail = "other@example.test";
@@ -81,7 +81,7 @@ function submitSignup(challengeId: string, otp: string, address = email) {
   return api.post("/signup", { body: { ...registration, email: address, challengeId, otp }, origin: null });
 }
 
-test("public OTP issuance creates no user and signup returns only verified public user information", async () => {
+test("runs public OTP signup, password login, refresh rotation, and logout over HTTP", async () => {
   const address = " " + email.toUpperCase() + " ";
   const challengeId = await requestOtp(address);
   const otp = sentCode();
@@ -98,7 +98,22 @@ test("public OTP issuance creates no user and signup returns only verified publi
   await submitSignup(challengeId, otp).expect(400, { error: "invalid_signup_otp" });
   const login = await api.post("/login", { body: { email, password: registration.password } }).expect(200);
   expect(login.body.user).toEqual(response.body);
-  expect(hasRefreshCookie(login)).toBe(true);
+  expect(login.body.accessToken).toEqual(expect.any(String));
+  const original = responseCookie(login);
+  const initialSession = await api.findCookieSession(original.value);
+
+  const refresh = await api.post("/refresh", { cookie: original.pair }).expect(200);
+  expect(refresh.body.accessToken).toEqual(expect.any(String));
+  const rotated = responseCookie(refresh);
+  const rotatedSession = await api.findCookieSession(rotated.value);
+  expect(rotatedSession.session.id).toBe(initialSession.session.id);
+  expect(rotatedSession.token.id).not.toBe(initialSession.token.id);
+  expect((await api.findCookieSession(original.value)).token.consumed_at).toEqual(expect.any(Date));
+
+  const logout = await api.post("/logout", { cookie: rotated.pair }).expect(204);
+  expect(responseCookie(logout).expires?.getTime()).toBe(0);
+  expect((await api.findCookieSession(rotated.value)).session.revoked_at).toEqual(expect.any(Date));
+  await api.post("/refresh", { cookie: rotated.pair }).expect(401);
 });
 
 test("registered and out-of-allowlist addresses receive generic responses without using the delivery budget", async () => {
@@ -413,9 +428,12 @@ test("a late provider rejection cannot delete a replacement challenge", async ()
 
 test("the migration leaves accounts created before email verification unverified", async () => {
   const legacyId = randomUUID();
-  const rollback = await migrate("down", 1);
+  const rollback = await migrate("down", 4);
   try {
-    expect(rollback.map(({ name }) => name)).toEqual(["013_add_user_email_verification"]);
+    expect(rollback.map(({ name }) => name)).toEqual([
+      "016_add_user_auth_version", "015_add_monitor_check_retention", "014_add_notification_history_index",
+      "013_add_user_email_verification",
+    ]);
     await db.query("INSERT INTO users (id, email, name) VALUES ($1, $2, $3)", [legacyId, "legacy@example.test", "Legacy"]);
   } finally {
     await migrate("up");

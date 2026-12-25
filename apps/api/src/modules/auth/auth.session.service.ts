@@ -3,12 +3,15 @@ import {
   createRefreshToken,
   createSession,
   findRefreshTokenByHash,
+  findSessionById,
   lockSessionById,
+  lockUserCredentialsById,
   revokeSession,
   withTransaction,
+  type UserCredentials,
 } from "@argus/database";
 import { env } from "../../config/env.js";
-import { InvalidRefreshTokenError } from "./auth.errors.js";
+import { InvalidCredentialsError, InvalidRefreshTokenError } from "./auth.errors.js";
 import { generateRefreshToken, hashRefreshToken } from "./auth.refresh-token.js";
 import { generateAccessToken } from "./auth.token.js";
 
@@ -23,16 +26,21 @@ async function issueRefreshToken(
   return refreshToken;
 }
 
-export async function createAuthSession(pool: DatabasePool, userId: string): Promise<{
-  sessionId: string;
-  refreshToken: string;
-  expiresAt: Date;
-}> {
+export async function createAuthSession(pool: DatabasePool, userId: string, verifiedCredentials?: UserCredentials) {
   return withTransaction(pool, async (client) => {
+    const current = await lockUserCredentialsById(client, userId);
+    if (!current || (verifiedCredentials && (
+      current.auth_version !== verifiedCredentials.auth_version ||
+      current.email !== verifiedCredentials.email ||
+      current.password_hash !== verifiedCredentials.password_hash
+    ))) {
+      throw new InvalidCredentialsError();
+    }
+
     const expiresAt = new Date(Date.now() + env.REFRESH_SESSION_TTL_SECONDS * 1_000);
     const session = await createSession(client, userId, expiresAt);
     const refreshToken = await issueRefreshToken(client, session.id);
-    return { sessionId: session.id, refreshToken, expiresAt: session.expires_at };
+    return { refreshToken, expiresAt: session.expires_at, authVersion: current.auth_version };
   });
 }
 
@@ -48,10 +56,13 @@ export async function rotateRefreshToken(pool: DatabasePool, refreshToken: strin
       return null;
     }
 
-    const session = await lockSessionById(client, token.session_id);
-    if (!session) {
-      return null;
-    }
+    const existingSession = await findSessionById(client, token.session_id);
+    if (!existingSession) return null;
+    const user = await lockUserCredentialsById(client, existingSession.user_id);
+    if (!user) return null;
+
+    const session = await lockSessionById(client, existingSession.id);
+    if (!session || session.user_id !== user.id) return null;
 
     // A previous holder of the session lock may have consumed this token.
     const currentToken = await findRefreshTokenByHash(client, tokenHash);
@@ -72,14 +83,16 @@ export async function rotateRefreshToken(pool: DatabasePool, refreshToken: strin
     }
 
     const replacementToken = await issueRefreshToken(client, session.id);
-    return { userId: session.user_id, refreshToken: replacementToken, expiresAt: session.expires_at };
+    return {
+      userId: user.id, authVersion: user.auth_version, refreshToken: replacementToken, expiresAt: session.expires_at,
+    };
   });
 
   if (!rotation) {
     throw new InvalidRefreshTokenError();
   }
 
-  const accessToken = await generateAccessToken(rotation.userId);
+  const accessToken = await generateAccessToken(rotation.userId, rotation.authVersion);
   return { accessToken, refreshToken: rotation.refreshToken, expiresAt: rotation.expiresAt };
 }
 

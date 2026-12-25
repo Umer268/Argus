@@ -8,6 +8,7 @@ import {
   findUserCredentialsByEmail,
   withTransaction,
   type User,
+  type UserCredentials,
 } from "@argus/database";
 import {
   AccountAlreadyExistsError,
@@ -37,9 +38,10 @@ interface AuthenticationResult {
 async function establishSession(
   db: Parameters<typeof createAuthSession>[0],
   user: User,
+  verifiedCredentials?: UserCredentials,
 ): Promise<AuthenticationResult> {
-  const { refreshToken, expiresAt } = await createAuthSession(db, user.id);
-  const accessToken = await generateAccessToken(user.id);
+  const { refreshToken, expiresAt, authVersion } = await createAuthSession(db, user.id, verifiedCredentials);
+  const accessToken = await generateAccessToken(user.id, authVersion);
   return { accessToken, user, refreshToken, expiresAt };
 }
 
@@ -94,7 +96,7 @@ export async function login(
     throw new InvalidCredentialsError();
   }
 
-  return establishSession(db, user);
+  return establishSession(db, user, credentials);
 }
 
 /** Authenticate using the profile returned by verifyGoogleIdToken. */

@@ -39,9 +39,13 @@ function testConnections() {
     throw new Error("Set ARGUS_TEST_DATABASE_URL to a dedicated local PostgreSQL database named argus_test.");
   }
 
-  const redisUrl = process.env.ARGUS_TEST_REDIS_URL ?? fileEnv.ARGUS_TEST_REDIS_URL ?? "redis://127.0.0.1:6379";
-  if (!URL.canParse(redisUrl) || !["redis:", "rediss:"].includes(new URL(redisUrl).protocol)) {
-    throw new Error("Set ARGUS_TEST_REDIS_URL to a Redis connection URL.");
+  const redisUrl = (process.env.ARGUS_TEST_REDIS_URL ?? fileEnv.ARGUS_TEST_REDIS_URL)?.trim();
+  const redisTarget = redisUrl && URL.canParse(redisUrl) ? new URL(redisUrl) : undefined;
+  if (
+    !redisUrl || !redisTarget || !["redis:", "rediss:"].includes(redisTarget.protocol) ||
+    !["127.0.0.1", "localhost", "[::1]"].includes(redisTarget.hostname)
+  ) {
+    throw new Error("Set ARGUS_TEST_REDIS_URL to a dedicated local Redis instance.");
   }
   return { databaseUrl, redisUrl };
 }
@@ -171,7 +175,7 @@ export function createIntegrationContext({ signupOtpRecipient }: { signupOtpReci
   beforeEach(async () => {
     await db.query(
       "TRUNCATE TABLE " + [
-        "notifications", "incidents", "monitor_checks", "outbox_events", "monitor_states", "monitors",
+        "notifications", "incidents", "monitor_checks", "monitor_daily_stats", "outbox_events", "monitor_states", "monitors",
         "refresh_tokens", "auth_sessions", "auth_identities", "users",
       ]
         .map((table) => schema + "." + table).join(", "),

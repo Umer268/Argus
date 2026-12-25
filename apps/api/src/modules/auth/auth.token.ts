@@ -15,18 +15,20 @@ const accessTokenPayloadSchema = z.object({
   aud: z.literal(audience),
   iat: z.number().int().nonnegative(),
   exp: z.number().int().positive(),
+  auth_version: z.number().int().positive(),
 });
 
 export type AccessTokenPayload = z.infer<typeof accessTokenPayloadSchema>;
 
-export async function generateAccessToken(userId: string): Promise<string> {
+export async function generateAccessToken(userId: string, authVersion: number): Promise<string> {
   const subject = subjectSchema.parse(userId);
+  const auth_version = accessTokenPayloadSchema.shape.auth_version.parse(authVersion);
   const issuedAt = Math.floor(Date.now() / 1_000);
   const expiresAt = accessTokenPayloadSchema.shape.exp.parse(
     issuedAt + env.JWT_ACCESS_TOKEN_TTL_SECONDS,
   );
 
-  return new SignJWT()
+  return new SignJWT({ auth_version })
     .setProtectedHeader({ alg: algorithm })
     .setSubject(subject)
     .setIssuer(issuer)
@@ -43,7 +45,7 @@ export async function verifyAccessToken(token: string): Promise<AccessTokenPaylo
       algorithms: [algorithm],
       issuer,
       audience,
-      requiredClaims: ["sub", "iat", "exp"],
+      requiredClaims: ["sub", "iat", "exp", "auth_version"],
     });
     const result = accessTokenPayloadSchema.safeParse(payload);
     if (result.success) {

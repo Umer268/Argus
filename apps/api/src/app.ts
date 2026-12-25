@@ -5,6 +5,7 @@ import { createDashboardRoutes } from "./modules/dashboard/dashboard.routes.js";
 import { healthRoutes } from "./modules/health/health.routes.js";
 import { createMonitorCheckHistoryRoutes } from "./modules/monitor-check-history/monitor-check-history.routes.js";
 import { createMonitorRoutes } from "./modules/monitor/monitor.routes.js";
+import { createNotificationRoutes } from "./modules/notification/notification.routes.js";
 
 export function createApp(
   db: Parameters<typeof createAuthRoutes>[0],
@@ -18,6 +19,7 @@ export function createApp(
   app.use("/api/v1/dashboard", createDashboardRoutes(db));
   app.use("/api/v1", createMonitorCheckHistoryRoutes(db));
   app.use("/api/v1/monitors", createMonitorRoutes(db));
+  app.use("/api/v1/notifications", createNotificationRoutes(db));
   app.use(createErrorMiddleware(logger));
 
   return app;

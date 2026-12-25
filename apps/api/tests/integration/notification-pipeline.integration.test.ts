@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
-  createMonitorWithState,
   createUser,
   findActiveIncident,
+  findMonitorById,
   findMonitorCheckBySlot,
   findMonitorState,
   findNotificationById,
@@ -27,6 +27,7 @@ import {
   type CheckScheduledJob,
   type IncidentNotificationJob,
 } from "@argus/queue";
+import supertest from "supertest";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { executeHttpCheck } from "../../../monitor-worker/src/http/http.executor.js";
 import type { HttpCheckResult } from "../../../monitor-worker/src/http/http.types.js";
@@ -37,10 +38,14 @@ import { createNotificationService } from "../../../notification-worker/src/noti
 import { routeOutboxEvent } from "../../../outbox-publisher/src/publisher.router.js";
 import { runPublisherIteration } from "../../../outbox-publisher/src/publisher.service.js";
 import { runSchedulerTick } from "../../../scheduler/src/scheduler.service.js";
-import { updateMonitor } from "../../src/modules/monitor/monitor.service.js";
 import { createIntegrationContext } from "./setup.js";
 
-const { db, redisUrl, schema, logger } = createIntegrationContext();
+const api = createIntegrationContext();
+const { db, redisUrl, schema, logger } = api;
+const monitorsPath = "/api/v1/monitors";
+const checksPath = "/api/v1/checks";
+const dashboardPath = "/api/v1/dashboard/overview";
+const notificationsPath = "/api/v1/notifications";
 const recipient = "pipeline-owner@example.test";
 const sender = "Argus Alerts <alerts@example.test>";
 const openedProviderId = "pipeline-opened";
@@ -52,13 +57,28 @@ const poll = { timeout: 5_000, interval: 25 };
 const publisherOptions = { batchSize: 10, leaseDurationMs: 30_000, maxAttempts: 5, retryBaseMs: 100, retryMaxMs: 500 };
 let monitor: Monitor;
 let anchor: Date;
+let ownerAuthorization: string;
+
+async function authorization(userId: string) {
+  const { generateAccessToken } = await import("../../src/modules/auth/auth.token.js");
+  return "Bearer " + await generateAccessToken(userId, 1);
+}
+
+function read(path: string, token = ownerAuthorization) {
+  return supertest(api.app).get(path).set("Authorization", token);
+}
 
 beforeEach(async () => {
   const owner = await createUser(db, { name: "Pipeline Owner", email: recipient, email_verified_at: new Date() });
-  monitor = await createMonitorWithState(db, owner.id, {
+  ownerAuthorization = await authorization(owner.id);
+  const { body } = await supertest(api.app).post(monitorsPath).set("Authorization", ownerAuthorization).send({
     name: "Pipeline API", url: "https://pipeline.example.test/", interval_seconds: 3600,
     failure_threshold: 2, recovery_threshold: 2,
-  });
+  }).expect(201);
+  expect(body).toMatchObject({ user_id: owner.id, state: { status: "UNKNOWN" } });
+  const configured = await findMonitorById(db, owner.id, body.id);
+  if (!configured) throw new Error("Expected the API to persist the monitor.");
+  monitor = configured;
   const { rows: [clock] } = await db.query<{ anchor: Date }>(
     "SELECT date_trunc('second', statement_timestamp()) - INTERVAL '1 minute' AS anchor",
   );
@@ -68,7 +88,15 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
-  for (const close of closeResources.splice(0).reverse()) await close();
+  const failures: unknown[] = [];
+  for (const close of closeResources.splice(0).reverse()) {
+    try {
+      await close();
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, "Failed to close pipeline resources");
 });
 
 async function openPipeline() {
@@ -125,8 +153,13 @@ function slot(ordinal: number) {
 
 async function schedule(ordinal: number, configVersion = monitor.config_version) {
   const scheduledAt = slot(ordinal);
-  await db.query("UPDATE monitors SET next_check_at = $2 WHERE id = $1", [monitor.id, scheduledAt]);
+  const intervalMs = monitor.interval_seconds * 1_000;
+  const missedSlots = new Date(Date.parse(scheduledAt) - 2 * intervalMs);
+  await db.query("UPDATE monitors SET next_check_at = $2 WHERE id = $1", [monitor.id, missedSlots]);
   expect(await runSchedulerTick(db, 10)).toBe(1);
+  expect((await findMonitorById(db, monitor.user_id, monitor.id))?.next_check_at)
+    .toEqual(new Date(Date.parse(scheduledAt) + intervalMs));
+  expect(await runSchedulerTick(db, 10)).toBe(0);
   const { rows: [event] } = await db.query<OutboxEvent<CheckScheduledJob>>(
     "SELECT * FROM outbox_events WHERE event_type = $1 AND deduplication_key = $2",
     [CHECK_SCHEDULED, `${monitor.id}:${scheduledAt}`],
@@ -208,6 +241,10 @@ test("schedules an outage and recovery end to end with one accepted email per tr
   })]);
   const [openedEvent] = outageEvents;
   const sentOpened = await publishNotification(pipeline, openedEvent, openedProviderId);
+  const { body: outageDashboard } = await read(dashboardPath).expect(200);
+  expect(outageDashboard.incident_summary).toEqual({ open_incidents: 1, opened_incidents: 1, recovered_incidents: 0 });
+  expect(outageDashboard.recent_incidents).toMatchObject([{ id: incident!.id, status: "OPEN" }]);
+  expect(outageDashboard.monitors_requiring_attention).toMatchObject([{ monitor_id: monitor.id, status: "DOWN" }]);
 
   await processCheck(pipeline, 3, "failed");
   const repeatedCheck = await pipeline.monitoring.add(CHECK_SCHEDULED, outageCheck.payload, { jobId: randomUUID() });
@@ -243,6 +280,80 @@ test("schedules an outage and recovery end to end with one accepted email per tr
   expect(execute).toHaveBeenCalledTimes(5);
   expect(sentOpened?.prepared_email?.idempotencyKey).not.toBe(sentResolved?.prepared_email?.idempotencyKey);
   expect((await db.query("SELECT id FROM notifications")).rowCount).toBe(2);
+
+  const monitorPath = monitorsPath + "/" + monitor.id;
+  const notifications = [resolved!.id, opened!.id];
+  const { body: detail } = await read(monitorPath).expect(200);
+  expect(detail.state).toMatchObject({ status: "UP", consecutive_successes: 2, last_status_code: 200 });
+  const { body: history } = await read(checksPath).expect(200);
+  expect(history.next_cursor).toBeNull();
+  expect(history.items).toMatchObject([5, 4, 3, 2, 1].map((ordinal) => ({
+    monitor_id: monitor.id,
+    scheduled_at: slot(ordinal).replace("Z", "000Z"),
+    is_success: ordinal >= 4,
+    status_code: ordinal >= 4 ? 200 : 503,
+  })));
+  await read(monitorPath + "/checks").expect(200, history);
+
+  const summary = {
+    total_checks: 5, successful_checks: 2, failed_checks: 3, uptime_percentage: 40,
+    avg_response_time_ms: 50, p95_response_time_ms: 50, latency_sample_count: 2,
+  };
+  const { body: analytics } = await read(monitorPath + "/analytics").expect(200);
+  expect(analytics.summary).toMatchObject(summary);
+  expect(analytics.status_code_distribution).toEqual([{ status_code: 200, count: 2 }, { status_code: 503, count: 3 }]);
+  const { body: recoveredDashboard } = await read(dashboardPath).expect(200);
+  expect(recoveredDashboard.check_summary).toEqual(summary);
+  expect(recoveredDashboard.incident_summary).toEqual({ open_incidents: 0, opened_incidents: 1, recovered_incidents: 1 });
+  expect(recoveredDashboard.recent_incidents)
+    .toMatchObject([{ id: incident!.id, status: "CLOSED", resolution_reason: "RECOVERED" }]);
+  expect(recoveredDashboard.monitors_requiring_attention).toEqual([]);
+
+  const { body: notices } = await read(notificationsPath).expect(200);
+  expect(notices.items).toMatchObject(notifications.map((id, index) => ({
+    id, monitor_id: monitor.id, incident_id: incident!.id, status: "SENT", attempts: 1,
+    event_type: index === 0 ? "RESOLVED" : "OPENED",
+  })));
+  for (const item of notices.items) {
+    const { body } = await read(notificationsPath + "/" + item.id).expect(200);
+    expect(body).toMatchObject(item);
+  }
+});
+
+test("protects the monitoring pipeline's results from unauthenticated requests and another account", async () => {
+  const pipeline = await openPipeline();
+  await processCheck(pipeline, 1, "failed");
+  await processCheck(pipeline, 2, "failed");
+  const [opened] = await incidentEvents();
+  await publishNotification(pipeline, opened, openedProviderId);
+  const other = await createUser(db, { name: "Other Owner", email: "other-pipeline-owner@example.test" });
+  const otherAuthorization = await authorization(other.id);
+  const monitorPath = monitorsPath + "/" + monitor.id;
+  const memberPaths = [
+    monitorPath, monitorPath + "/checks", monitorPath + "/analytics",
+    notificationsPath + "/" + opened.payload.notificationId,
+  ];
+
+  for (const path of [monitorsPath, checksPath, notificationsPath, dashboardPath, ...memberPaths]) {
+    await supertest(api.app).get(path).expect(401);
+  }
+  for (const path of memberPaths) {
+    await read(path, otherAuthorization).expect(404);
+  }
+  await read(monitorsPath, otherAuthorization).expect(200, { items: [], limit: 20, offset: 0 });
+  const emptyHistory = { items: [], next_cursor: null };
+  await read(checksPath, otherAuthorization).expect(200, emptyHistory);
+  await read(checksPath, otherAuthorization).query({ monitor_id: monitor.id }).expect(404);
+  await read(notificationsPath, otherAuthorization).expect(200, emptyHistory);
+  await read(notificationsPath, otherAuthorization).query({ incident_id: opened.payload.incidentId }).expect(200, emptyHistory);
+  const { body } = await read(dashboardPath, otherAuthorization).expect(200);
+  expect(body).toMatchObject({
+    monitor_summary: { total_monitors: 0 },
+    check_summary: { total_checks: 0, uptime_percentage: null },
+    incident_summary: { open_incidents: 0, opened_incidents: 0, recovered_incidents: 0 },
+    recent_incidents: [],
+    monitors_requiring_attention: [],
+  });
 });
 
 test("historical checks and obsolete jobs cannot generate alerts after an administrative closure", async () => {
@@ -258,8 +369,9 @@ test("historical checks and obsolete jobs cannot generate alerts after an admini
   expect(await findActiveIncident(db, monitor.id)).toMatchObject({ id: opened.payload.incidentId });
 
   const scheduledBeforeChange = await schedule(5);
-  const updated = await updateMonitor(db, monitor.user_id, monitor.id, { timeout_ms: 6_000 });
-  expect(updated.config_version).toBe(monitor.config_version + 1);
+  await supertest(api.app).patch(monitorsPath + "/" + monitor.id).set("Authorization", ownerAuthorization)
+    .send({ timeout_ms: 6_000 }).expect(200);
+  expect((await findMonitorById(db, monitor.user_id, monitor.id))?.config_version).toBe(monitor.config_version + 1);
   const job = await publishCheck(pipeline, scheduledBeforeChange);
   await expect.poll(() => job.getState(), poll).toBe("completed");
   expect(await pipeline.monitoring.getJob(job.id!)).toMatchObject({ returnvalue: { status: "obsolete" } });

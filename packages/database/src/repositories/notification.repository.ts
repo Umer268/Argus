@@ -7,6 +7,9 @@ import type {
   Notification,
   NotificationChannel,
   NotificationEventType,
+  NotificationHistoryDetail,
+  NotificationHistoryItem,
+  NotificationHistoryOptions,
   RecordNotificationFailureOptions,
 } from "../types/notification.types.js";
 
@@ -20,6 +23,82 @@ const lockPending = (condition: string) => `
     WHERE id = $1 AND status = 'PENDING' ${condition} FOR UPDATE
   ) AS locked`;
 const lockOwnedClaim = lockPending("AND claim_token = $2 AND claim_expires_at > statement_timestamp()");
+
+// The worker records known failure codes. Legacy or unexpected diagnostics stay private.
+const historyFailureCodes = [
+  "rate_limit_exceeded", "concurrent_idempotent_requests", "temporary_provider_failure",
+  "delivery_disabled", "test_recipient_mismatch", "sender_mismatch", "authentication_error",
+  "validation_error", "invalid_idempotency_key", "provider_rejected", "daily_quota_exceeded",
+  "monthly_quota_exceeded", "network_error", "request_timeout", "invalid_provider_response",
+  "invalid_idempotent_request", "idempotency_window_expired", "recipient_ineligible", "delivery_attempts_exhausted",
+] as const;
+
+const historyColumns = `n.id, n.incident_id, m.id AS monitor_id, m.name AS monitor_name,
+  n.event_type, n.channel, n.status, n.recipient, n.attempts,
+  to_char(n.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at,
+  to_char(n.sent_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS sent_at,
+  to_char(n.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS completed_at,
+  CASE WHEN n.last_error IS NULL THEN NULL
+    WHEN n.last_error = ANY($2::text[]) THEN n.last_error ELSE 'delivery_failed' END AS failure_reason`;
+
+// Monitor ownership persists after soft deletion and is independent of the address a message targeted.
+const ownedNotificationHistory = `FROM notifications AS n
+  JOIN incidents AS i ON i.id = n.incident_id
+  JOIN monitors AS m ON m.id = i.monitor_id WHERE m.user_id = $1`;
+
+type NotificationHistoryRow = Omit<NotificationHistoryItem, "sent_at" | "failure_reason"> & {
+  sent_at: string | null;
+  failure_reason: string | null;
+};
+
+function toHistoryItem({ sent_at, failure_reason, ...item }: NotificationHistoryRow): NotificationHistoryItem {
+  return {
+    ...item,
+    ...(sent_at === null ? {} : { sent_at }),
+    ...(failure_reason === null ? {} : { failure_reason }),
+  };
+}
+
+export async function listNotificationsByUser(
+  db: Pick<Pool, "query">,
+  userId: string,
+  options: NotificationHistoryOptions,
+): Promise<NotificationHistoryItem[]> {
+  const values: (string | readonly string[] | number)[] = [userId, historyFailureCodes, options.from, options.to];
+  const filters = ["n.created_at >= $3::timestamptz", "n.created_at < $4::timestamptz"];
+  for (const [column, value] of [
+    ["i.monitor_id", options.monitor_id], ["n.incident_id", options.incident_id], ["n.status", options.status],
+    ["n.event_type", options.event_type], ["n.channel", options.channel],
+  ]) {
+    if (value !== undefined) filters.push(`${column} = $${values.push(value)}`);
+  }
+  if (options.before) {
+    const createdAt = values.push(options.before.created_at);
+    const id = values.push(options.before.id);
+    filters.push(`(n.created_at, n.id) < ($${createdAt}::timestamptz, $${id}::uuid)`);
+  }
+  const limit = values.push(options.limit);
+  const { rows } = await db.query<NotificationHistoryRow>(
+    `SELECT ${historyColumns} ${ownedNotificationHistory}
+     AND ${filters.join(" AND ")} ORDER BY n.created_at DESC, n.id DESC LIMIT $${limit}`,
+    values,
+  );
+  return rows.map(toHistoryItem);
+}
+
+export async function findNotificationByIdForUser(
+  db: Pick<Pool, "query">,
+  userId: string,
+  notificationId: string,
+): Promise<NotificationHistoryDetail | null> {
+  const { rows: [row] } = await db.query<NotificationHistoryRow & Pick<Notification, "delivery_uncertain">>(
+    `SELECT ${historyColumns}, n.delivery_uncertain ${ownedNotificationHistory} AND n.id = $3`,
+    [userId, historyFailureCodes, notificationId],
+  );
+  if (!row) return null;
+  const { delivery_uncertain, ...item } = row;
+  return { ...toHistoryItem(item), delivery_uncertain };
+}
 
 /** Create a notification on the caller's transaction or return the existing delivery record. */
 export async function createNotification(

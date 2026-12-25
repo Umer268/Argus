@@ -11,10 +11,16 @@ import {
 import { clearRefreshTokenCookie, readRefreshTokenCookie, setRefreshTokenCookie } from "./auth.cookies.js";
 import { InvalidCredentialsError, InvalidRefreshTokenError, InvalidSignupOtpError } from "./auth.errors.js";
 import { verifyGoogleIdToken } from "./auth.google.js";
-import type { GoogleLoginInput, LoginInput, RequestSignupOtpInput, SignupInput } from "./auth.schemas.js";
+import type {
+  ForgotPasswordInput, GoogleLoginInput, LoginInput, RequestSignupOtpInput, ResetPasswordInput, SignupInput,
+} from "./auth.schemas.js";
 import { authenticateWithGoogle, getCurrentUser, login, signup } from "./auth.service.js";
 import { revokeAuthSession, rotateRefreshToken } from "./auth.session.service.js";
+import {
+  generateEmailVerificationChallengeId, passwordResetCooldownSeconds, passwordResetTtlSeconds,
+} from "./email-verification/email-verification.otp.js";
 import type { createEmailVerificationService, EmailVerificationSettings } from "./email-verification/email-verification.service.js";
+import type { createPasswordResetService } from "./password-reset.service.js";
 
 const secureCookies = env.NODE_ENV === "production";
 const challengeCookieName = secureCookies ? "__Host-argus_google_challenge" : "argus_google_challenge";
@@ -31,7 +37,38 @@ export function createAuthController(
   signupOtp?: Pick<EmailVerificationSettings, "ttlSeconds" | "resendCooldownSeconds"> & {
     verification: ReturnType<typeof createEmailVerificationService>;
   },
+  passwordReset?: ReturnType<typeof createPasswordResetService>,
 ) {
+  const forgotPasswordHandler: RequestHandler<Record<string, string>, unknown, ForgotPasswordInput> =
+    async (request, response) => {
+      const result = await passwordReset?.requestPasswordReset(request.body.email);
+      if (result && "retryAfterSeconds" in result) {
+        response.set("Retry-After", String(result.retryAfterSeconds));
+        response.status(429).json({ error: "rate_limit_exceeded" });
+        return;
+      }
+      if (result?.deliver) {
+        const deliver = result.deliver;
+        response.once("finish", () => setImmediate(() => void deliver()));
+      }
+      response.status(202).json({
+        challengeId: result?.challengeId ?? generateEmailVerificationChallengeId(),
+        expiresInSeconds: passwordResetTtlSeconds,
+        resendCooldownSeconds: passwordResetCooldownSeconds,
+      });
+    };
+
+  const resetPasswordHandler: RequestHandler<Record<string, string>, unknown, ResetPasswordInput> =
+    async (request, response) => {
+      const result = await passwordReset?.resetPassword(request.body);
+      if (!result?.updated) {
+        response.status(400).json({ error: "invalid_password_reset" });
+        return;
+      }
+      response.once("finish", () => setImmediate(() => void result.deliver()));
+      response.status(204).end();
+    };
+
   const requestSignupOtpHandler: RequestHandler<Record<string, string>, unknown, RequestSignupOtpInput> =
     async (request, response) => {
       if (!signupOtp) {
@@ -179,6 +216,8 @@ export function createAuthController(
   };
 
   return {
+    forgotPassword: forgotPasswordHandler,
+    resetPassword: resetPasswordHandler,
     requestSignupOtp: requestSignupOtpHandler,
     signup: signupHandler,
     login: loginHandler,

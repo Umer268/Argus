@@ -1,4 +1,4 @@
-import { findMonitorCheckBySlot, findMonitorForCheck, type createDatabasePool } from "@argus/database";
+import { findMonitorCheckBySlot, findMonitorForCheck, isMonitorCheckArchived, type createDatabasePool } from "@argus/database";
 import type { createLogger } from "@argus/logger";
 import { CHECK_SCHEDULED, UnrecoverableError, checkScheduledJobSchema, outboxJobIdSchema, type CheckScheduledJob } from "@argus/queue";
 import { executeHttpCheck } from "./http/http.executor.js";
@@ -26,6 +26,7 @@ function checkInterrupted(signal: AbortSignal): void {
 }
 
 async function loadMonitor(db: DatabasePool, { monitorId, configVersion, scheduledAt }: CheckScheduledJob) {
+  if (await isMonitorCheckArchived(db, scheduledAt)) return { status: "archived" } as const;
   const monitor = await findMonitorForCheck(db, monitorId);
   if (!monitor) return { status: "missing" } as const;
   if (!monitor.is_active || monitor.deleted_at !== null) return { status: "inactive" } as const;
@@ -84,7 +85,9 @@ export function createMonitorProcessor({ db, workerId, logger, shutdownSignal, e
       throw new Error("Monitor check database persistence failed");
     }
     checkInterrupted(signal);
-    if (status === "duplicate" || status === "missing") logger.info("Monitor check insert skipped", { ...context, reason: status });
+    if (status === "duplicate" || status === "missing" || status === "archived") {
+      logger.info("Monitor check insert skipped", { ...context, reason: status });
+    }
     return { status };
   };
 }

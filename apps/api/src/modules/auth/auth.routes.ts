@@ -1,15 +1,18 @@
 import cors from "cors";
 import { json, Router, type RequestHandler } from "express";
 import { env, loadEmailVerificationSettings } from "../../config/env.js";
-import { requireAuth } from "../../middleware/auth.middleware.js";
+import { createRequireAuth } from "../../middleware/auth.middleware.js";
 import type { RateLimitRedis } from "../../middleware/rate-limit.js";
 import { validateBody } from "../../middleware/validate.middleware.js";
 import type { GoogleChallengeRedis } from "./auth.challenge.js";
 import { createAuthController } from "./auth.controller.js";
 import { createAuthRateLimiters } from "./auth.rate-limit.js";
-import { emptyAuthBodySchema, googleLoginSchema, loginSchema, requestSignupOtpSchema, signupSchema } from "./auth.schemas.js";
+import {
+  emptyAuthBodySchema, forgotPasswordSchema, googleLoginSchema, loginSchema, requestSignupOtpSchema, resetPasswordSchema, signupSchema,
+} from "./auth.schemas.js";
 import type { EmailVerificationRedis } from "./email-verification/email-verification.repository.js";
 import { createEmailVerificationService } from "./email-verification/email-verification.service.js";
+import { createPasswordResetService } from "./password-reset.service.js";
 
 const parseJson = json({ limit: "100kb" });
 const authCors = cors({
@@ -41,11 +44,12 @@ export function createAuthRoutes(
   redis: GoogleChallengeRedis & RateLimitRedis & EmailVerificationRedis,
 ) {
   const router = Router();
+  const requireAuth = createRequireAuth(db);
   const settings = env.EMAIL_OTP_SECRET ? loadEmailVerificationSettings() : undefined;
   const controller = createAuthController(db, redis, settings && {
     ttlSeconds: settings.ttlSeconds, resendCooldownSeconds: settings.resendCooldownSeconds,
     verification: createEmailVerificationService({ db, redis, settings }),
-  });
+  }, settings && createPasswordResetService({ db, redis, settings }));
   const rateLimit = createAuthRateLimiters(redis, {
     maxRequests: env.EMAIL_OTP_IP_MAX_REQUESTS, windowMs: env.EMAIL_OTP_IP_WINDOW_SECONDS * 1_000,
   });
@@ -61,6 +65,8 @@ export function createAuthRoutes(
 
   router.post("/signup/request-otp", rateLimit.requestSignupOtpIp, parseJson, validateBody(requestSignupOtpSchema), controller.requestSignupOtp);
   router.post("/signup", rateLimit.signup, parseJson, validateBody(signupSchema), controller.signup);
+  router.post("/forgot-password", rateLimit.forgotPasswordIp, parseJson, validateBody(forgotPasswordSchema), controller.forgotPassword);
+  router.post("/reset-password", rateLimit.resetPasswordIp, parseJson, validateBody(resetPasswordSchema), controller.resetPassword);
   router.post(
     "/login", cookieRequest, rateLimit.loginIp, parseJson, validateBody(loginSchema), rateLimit.loginEmail,
     controller.login,

@@ -58,6 +58,7 @@ test("password login for an unverified account returns an access token and a sec
   const { verifyAccessToken } = await import("../../src/modules/auth/auth.token.js");
   const payload = await verifyAccessToken(body.accessToken);
   expect(payload.exp - payload.iat).toBe(900);
+  expect(payload.auth_version).toBe(1);
 });
 
 test("incorrect passwords and unregistered emails receive the same 401 without a session", async () => {
@@ -83,7 +84,7 @@ test("a valid access token reads the current user without disclosing credentials
     .expect("Cache-Control", "no-store");
 });
 
-test.each(["missing", "malformed", "expired", "incorrectly signed"])(
+test.each(["missing", "malformed", "expired", "incorrectly signed", "missing version", "stale version"])(
   "%s access tokens are rejected",
   async (kind) => {
     const get = supertest(api.app).get(authPath + "/me");
@@ -93,7 +94,8 @@ test.each(["missing", "malformed", "expired", "incorrectly signed"])(
       const user = await register();
       const now = Math.floor(Date.now() / 1_000);
       const signingKey = kind === "incorrectly signed" ? randomBytes(32) : api.signingKey;
-      const token = await new SignJWT()
+      const claims = kind === "missing version" ? {} : { auth_version: kind === "stale version" ? 2 : 1 };
+      const token = await new SignJWT(claims)
         .setProtectedHeader({ alg: "HS256" })
         .setIssuer("argus")
         .setAudience("argus-api")

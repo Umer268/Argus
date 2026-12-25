@@ -1,12 +1,28 @@
 export { createDatabasePool, type DatabasePoolOptions } from "./pool.js";
-export { withTransaction } from "./transaction.js";
+export { withClientTransaction, withTransaction } from "./transaction.js";
+export {
+  ArchivedMonitorCheckError,
+  RawCheckHistoryUnavailableError,
+  advanceMonitorCheckCutoff,
+  archiveMonitorCheckBatch,
+  deleteExpiredDailyStatsBatch,
+  isMonitorCheckArchived,
+  listMonitorDailyStats,
+  previewRetention,
+  readRetentionCutoffs,
+  tryAcquireRetentionLock,
+} from "./repositories/retention.repository.js";
+export type { MonitorDailyStats } from "./types/retention.types.js";
 export {
   createUser,
   findUserByEmail,
   findUserById,
   findUserCredentialsByEmail,
+  findUserAuthVersion,
   lockUserById,
+  lockUserCredentialsById,
   markUserEmailVerified,
+  updateUserPassword,
 } from "./repositories/user.repository.js";
 export {
   createAuthIdentity,
@@ -18,6 +34,7 @@ export {
   findSessionById,
   lockSessionById,
   revokeSession,
+  revokeUserSessions,
 } from "./repositories/session.repository.js";
 export {
   createRefreshToken,
@@ -55,7 +72,10 @@ export {
   suppressNotification,
   finalizeExhaustedNotifications,
   NOTIFICATION_RETRY_WINDOW_MS,
+  listNotificationsByUser,
+  findNotificationByIdForUser,
 } from "./repositories/notification.repository.js";
+export { notificationChannels, notificationEventTypes, notificationStatuses } from "./types/notification.types.js";
 export type {
   Notification,
   NotificationStatus,
@@ -69,6 +89,9 @@ export type {
   ClaimNotificationOptions,
   RecordNotificationFailureOptions,
   FinalizeExhaustedNotificationsOptions,
+  NotificationHistoryItem,
+  NotificationHistoryDetail,
+  NotificationHistoryOptions,
 } from "./types/notification.types.js";
 export {
   insertMonitorCheck,

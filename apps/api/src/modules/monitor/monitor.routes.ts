@@ -1,6 +1,6 @@
 import { json, Router, type Request } from "express";
 import { z } from "zod";
-import { requireAuth } from "../../middleware/auth.middleware.js";
+import { createRequireAuth } from "../../middleware/auth.middleware.js";
 import { validateBody, validateParams, validateQuery } from "../../middleware/validate.middleware.js";
 import { createMonitorAnalyticsController, type MonitorAnalyticsLocals } from "../monitor-analytics/monitor-analytics.controller.js";
 import { monitorAnalyticsQuerySchema } from "../monitor-analytics/monitor-analytics.schemas.js";
@@ -18,6 +18,7 @@ const validateEmptyBody = validateBody(z.strictObject({}).default({}));
 
 export function createMonitorRoutes(db: Parameters<typeof createMonitorController>[0]) {
   const router = Router();
+  const requireAuth = createRequireAuth(db);
   const controller = createMonitorController(db);
 
   router.use(requireAuth);

@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import type { CreateUserInput, User, UserCredentials } from "../types/auth.types.js";
 
 const userColumns = "id, name, email, email_verified_at, avatar_url, created_at, updated_at";
+const credentialColumns = "id, email, password_hash, email_verified_at, auth_version";
 
 function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
@@ -76,8 +77,28 @@ export async function findUserCredentialsByEmail(
   email: string,
 ): Promise<UserCredentials | null> {
   const { rows } = await db.query<UserCredentials>(
-    "SELECT id, email, password_hash FROM users WHERE email = $1",
+    `SELECT ${credentialColumns} FROM users WHERE email = $1`,
     [normalizeEmail(email)],
   );
   return rows[0] ?? null;
+}
+
+export async function findUserAuthVersion(db: Pick<Pool, "query">, userId: string): Promise<number | null> {
+  const { rows: [user] } = await db.query<{ auth_version: number }>("SELECT auth_version FROM users WHERE id = $1", [userId]);
+  return user?.auth_version ?? null;
+}
+
+/** Take the user lock before locking or changing any of its refresh sessions. */
+export async function lockUserCredentialsById(client: PoolClient, userId: string): Promise<UserCredentials | null> {
+  const { rows: [user] } = await client.query<UserCredentials>(
+    `SELECT ${credentialColumns} FROM users WHERE id = $1 FOR UPDATE`, [userId],
+  );
+  return user ?? null;
+}
+
+export async function updateUserPassword(client: PoolClient, userId: string, passwordHash: string): Promise<void> {
+  await client.query(
+    `UPDATE users SET password_hash = $2, auth_version = auth_version + 1, updated_at = statement_timestamp()
+     WHERE id = $1`, [userId, passwordHash],
+  );
 }

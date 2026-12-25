@@ -1,8 +1,12 @@
 import type { MonitorCheckErrorType } from "./monitor-check.types.js";
 
-export type NotificationStatus = "PENDING" | "SENT" | "FAILED" | "SUPPRESSED" | "UNKNOWN";
-export type NotificationEventType = "OPENED" | "RESOLVED";
-export type NotificationChannel = "EMAIL";
+export const notificationStatuses = ["PENDING", "SENT", "FAILED", "SUPPRESSED", "UNKNOWN"] as const;
+export const notificationEventTypes = ["OPENED", "RESOLVED"] as const;
+export const notificationChannels = ["EMAIL"] as const;
+
+export type NotificationStatus = typeof notificationStatuses[number];
+export type NotificationEventType = typeof notificationEventTypes[number];
+export type NotificationChannel = typeof notificationChannels[number];
 
 export interface PreparedNotificationEmail {
   readonly sender: string;
@@ -42,6 +46,31 @@ export interface Notification {
   created_at: Date;
   sent_at: Date | null;
   completed_at: Date | null;
+}
+
+export interface NotificationHistoryItem extends Pick<
+  Notification, "id" | "incident_id" | "event_type" | "channel" | "status" | "recipient" | "attempts"
+> {
+  monitor_id: string;
+  monitor_name: string;
+  created_at: string;
+  sent_at?: string;
+  completed_at: string | null;
+  failure_reason?: string;
+}
+
+export type NotificationHistoryDetail = NotificationHistoryItem & Pick<Notification, "delivery_uncertain">;
+
+export interface NotificationHistoryOptions {
+  monitor_id?: string;
+  incident_id?: string;
+  status?: NotificationStatus;
+  event_type?: NotificationEventType;
+  channel?: NotificationChannel;
+  from: string;
+  to: string;
+  limit: number;
+  before?: Pick<NotificationHistoryItem, "created_at" | "id">;
 }
 
 export interface ClaimedNotification extends Notification {

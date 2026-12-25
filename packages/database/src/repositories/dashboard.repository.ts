@@ -8,12 +8,14 @@ import {
   type AnalyticsWindow, type CheckCountTexts,
 } from "./check-analytics.sql.js";
 import { monitorCheckErrorTypes } from "./monitor-check.repository.js";
+import { assertRawCheckHistoryAvailable, rawCheckWindow } from "./retention.repository.js";
 
 type CountTexts<T> = Record<keyof T, string>;
 type RawCheckSummary = Omit<DashboardCheckSummary, keyof MonitorAnalyticsCounts | "latency_sample_count">
   & CheckCountTexts & { latency_sample_count: string };
 
 type DashboardRow = Omit<DashboardOverview, "monitor_summary" | "check_summary" | "incident_summary" | "time_series"> & {
+  unavailable_before: string | null;
   monitor_summary: CountTexts<DashboardMonitorSummary>;
   check_summary: RawCheckSummary;
   incident_summary: CountTexts<DashboardIncidentSummary>;
@@ -27,7 +29,7 @@ export async function readDashboardOverview(
 ): Promise<DashboardOverview> {
   // Check and incident rows are aggregated independently from the same owned monitor set and statement snapshot.
   const { rows: [row] } = await db.query<DashboardRow>(
-    `WITH owned_monitors AS MATERIALIZED (
+    `WITH ${rawCheckWindow("$2")}, owned_monitors AS MATERIALIZED (
        SELECT m.id, m.name, m.is_active, coalesce(s.status, 'UNKNOWN') AS status,
          s.last_checked_at, s.last_response_time_ms, s.last_status_code
        FROM monitors AS m LEFT JOIN monitor_states AS s ON s.monitor_id = m.id
@@ -48,7 +50,7 @@ export async function readDashboardOverview(
        SELECT ${checkSampleColumns}
        FROM owned_monitors AS m JOIN monitor_checks AS c ON c.monitor_id = m.id
        CROSS JOIN bounds AS b
-       WHERE c.scheduled_at >= b.starts_at AND c.scheduled_at < b.ends_at
+       WHERE c.scheduled_at >= b.starts_at AND c.scheduled_at < b.ends_at AND NOT EXISTS (SELECT 1 FROM raw_window)
      ), check_summary AS (
        SELECT ${checkMetrics}, count(latency_ms)::text AS latency_sample_count,
          percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_response_time_ms
@@ -89,6 +91,7 @@ export async function readDashboardOverview(
        ORDER BY priority, last_checked_at DESC NULLS LAST, monitor_id LIMIT 10
      )
      SELECT to_jsonb(m) AS monitor_summary, to_jsonb(c) AS check_summary, to_jsonb(i) AS incident_summary,
+       (SELECT unavailable_before FROM raw_window) AS unavailable_before,
        coalesce((SELECT jsonb_agg(r ORDER BY r.detected_at DESC, r.id DESC) FROM recent_incidents AS r), '[]'::jsonb)
          AS recent_incidents,
        coalesce((SELECT jsonb_agg(jsonb_build_object(
@@ -102,6 +105,7 @@ export async function readDashboardOverview(
     [userId, from, to, bucketSeconds, monitorCheckErrorTypes],
   );
 
+  assertRawCheckHistoryAvailable(row.unavailable_before);
   const monitors = row.monitor_summary;
   const incidents = row.incident_summary;
   return {

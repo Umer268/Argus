@@ -7,6 +7,7 @@ import type {
   MonitorCheckHistoryItem,
   MonitorCheckHistoryOptions,
 } from "../types/monitor-check.types.js";
+import { assertRawCheckHistoryAvailable, guardMonitorCheckInsert, rawCheckWindow } from "./retention.repository.js";
 
 const checkColumns = `id::text AS id, monitor_id, outbox_event_id, config_version, worker_id,
   to_char(scheduled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS scheduled_at,
@@ -46,9 +47,15 @@ export async function listMonitorCheckHistory(
   // The left join keeps an owned monitor visible when no check matches. Both scans include archived monitors.
   const join = options.monitor_id === undefined ? "JOIN" : "LEFT JOIN";
   const limit = values.push(options.limit);
-  type HistoryRow = Omit<MonitorCheckHistoryItem, "error_message"> | { id: null };
+  type HistoryRow = (Omit<MonitorCheckHistoryItem, "error_message"> | { id: null; monitor_id: string | null }) & {
+    unavailable_before: string | null;
+  };
   const { rows } = await db.query<HistoryRow>(
-    `SELECT checks.id::text AS id, m.id AS monitor_id, m.name AS monitor_name,
+    `WITH ${rawCheckWindow("$2")}
+     SELECT page.*, coverage.unavailable_before
+     FROM (SELECT (SELECT unavailable_before FROM raw_window) AS unavailable_before) AS coverage
+     LEFT JOIN LATERAL (
+       SELECT checks.id::text AS id, m.id AS monitor_id, m.name AS monitor_name,
        to_char(checks.scheduled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS scheduled_at,
        to_char(checks.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS started_at,
        to_char(checks.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS completed_at,
@@ -57,21 +64,24 @@ export async function listMonitorCheckHistory(
      FROM monitors AS m ${join} LATERAL (
        SELECT c.id, c.scheduled_at, c.started_at, c.completed_at, c.response_time_ms,
          c.status_code, c.response_size_bytes, c.is_success, c.error_type
-       FROM monitor_checks AS c WHERE ${filters.join(" AND ")}
+       FROM monitor_checks AS c WHERE coverage.unavailable_before IS NULL AND ${filters.join(" AND ")}
        ORDER BY c.scheduled_at DESC, c.id DESC LIMIT $${limit}
      ) AS checks ON TRUE
      WHERE m.user_id = $1 ${monitorFilter}
-     ORDER BY checks.scheduled_at DESC, checks.id DESC LIMIT $${limit}`,
+     ORDER BY checks.scheduled_at DESC, checks.id DESC LIMIT $${limit}
+     ) AS page ON TRUE ORDER BY page.scheduled_at DESC, page.id::bigint DESC`,
     values,
   );
-  if (options.monitor_id !== undefined && rows.length === 0) return null;
-  return rows.flatMap((row) => row.id === null ? [] : [{
+  if (options.monitor_id !== undefined && rows[0].monitor_id === null) return null;
+  assertRawCheckHistoryAvailable(rows[0].unavailable_before);
+  return rows.flatMap(({ unavailable_before, ...row }) => row.id === null ? [] : [{
     ...row, error_message: row.error_type === null ? null : errorDescriptions[row.error_type] ?? null,
   }]);
 }
 
 /** Insert a completed check on the caller's transaction. */
 export async function insertMonitorCheck(client: PoolClient, input: CreateMonitorCheckInput): Promise<InsertMonitorCheckResult> {
+  await guardMonitorCheckInsert(client, input.scheduled_at);
   const responseSize = input.response_size_bytes ?? null;
   if (typeof responseSize === "number" && !Number.isSafeInteger(responseSize)) {
     throw new RangeError("response_size_bytes must be a safe integer when supplied as a number");

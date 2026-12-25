@@ -48,3 +48,11 @@ export async function revokeSession(db: Pick<Pool, "query">, sessionId: string):
   );
   return rowCount === 1;
 }
+
+/** The caller holds the user's row lock. */
+export async function revokeUserSessions(client: PoolClient, userId: string): Promise<void> {
+  await client.query(
+    "UPDATE auth_sessions SET revoked_at = statement_timestamp() WHERE user_id = $1 AND revoked_at IS NULL",
+    [userId],
+  );
+}

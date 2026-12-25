@@ -18,7 +18,7 @@ const range = { from, to };
 async function makeOwner(email = "history-owner@example.test") {
   const user = await createUser(db, { name: "History Owner", email });
   const { generateAccessToken } = await import("../../src/modules/auth/auth.token.js");
-  return { id: user.id, authorization: "Bearer " + await generateAccessToken(user.id) };
+  return { id: user.id, authorization: "Bearer " + await generateAccessToken(user.id, 1) };
 }
 
 function makeMonitor(ownerId: string, name = "History Monitor") {

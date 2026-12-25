@@ -1,8 +1,10 @@
+import { RawCheckHistoryUnavailableError } from "@argus/database";
 import type { createLogger } from "@argus/logger";
 import type { ErrorRequestHandler } from "express";
 import { AccountAlreadyExistsError, InvalidCredentialsError } from "../modules/auth/auth.errors.js";
-import { InvalidCheckHistoryQueryError } from "../modules/monitor-check-history/monitor-check-history.errors.js";
+import { InvalidHistoryQueryError } from "../modules/history/history.errors.js";
 import { MonitorNotFoundError } from "../modules/monitor/monitor.errors.js";
+import { NotificationNotFoundError } from "../modules/notification/notification.errors.js";
 
 export function createErrorMiddleware(
   logger: Pick<ReturnType<typeof createLogger>, "error">,
@@ -24,13 +26,23 @@ export function createErrorMiddleware(
       return;
     }
 
-    if (error instanceof InvalidCheckHistoryQueryError) {
+    if (error instanceof InvalidHistoryQueryError) {
       response.status(400).json({ error: "invalid_request_query", details: [{ field: error.field, code: "custom" }] });
+      return;
+    }
+
+    if (error instanceof RawCheckHistoryUnavailableError) {
+      response.status(422).json({ error: "raw_history_unavailable", available_from: error.availableFrom });
       return;
     }
 
     if (error instanceof MonitorNotFoundError) {
       response.status(404).json({ error: "monitor_not_found" });
+      return;
+    }
+
+    if (error instanceof NotificationNotFoundError) {
+      response.status(404).json({ error: "notification_not_found" });
       return;
     }
 
