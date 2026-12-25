@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { RenderedEmail } from "./email.types.js";
+import type { RenderedEmail } from "@argus/email";
 
 /** Use the incident ID and the fields captured in the notification snapshot. */
 export interface IncidentEmailTemplateData {

@@ -1,9 +1,8 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { createDatabasePool, findUserCredentialsByEmail } from "@argus/database";
 import { SignJWT } from "jose";
 import supertest from "supertest";
 import { expect, test } from "vitest";
-import { verifyPassword } from "../../src/modules/auth/auth.password.js";
 import { generateRefreshToken, hashRefreshToken } from "../../src/modules/auth/auth.refresh-token.js";
 import {
   authPath, authPost, createIntegrationContext, frontendOrigin, hasRefreshCookie, refreshCookieName, responseCookie,
@@ -14,7 +13,8 @@ const credentials = { email: "password@example.test", password: "synthetic-passw
 const registration = { ...credentials, name: "Password User" };
 
 async function register() {
-  return (await api.post("/signup", { body: registration }).expect(201)).body;
+  const user = await api.createPasswordUser(registration);
+  return { ...user, created_at: user.created_at.toISOString(), updated_at: user.updated_at.toISOString() };
 }
 
 async function login() {
@@ -22,38 +22,31 @@ async function login() {
   return { body: response.body, cookie: responseCookie(response) };
 }
 
-test("signup normalizes the email, stores a password hash and returns public user fields", async () => {
+test("signup without an OTP returns 400 without creating a user or a session", async () => {
   const response = await api.post("/signup", {
     body: { ...registration, email: " PASSWORD@EXAMPLE.TEST " },
-  }).expect(201);
-  expect(response.body.email).toBe(credentials.email);
-  expect(Object.keys(response.body).sort()).toEqual([
-    "avatar_url", "created_at", "email", "id", "name", "updated_at",
-  ]);
+  }).expect(400, {
+    error: "invalid_request_body", details: [
+      { field: "challengeId", code: "invalid_type" }, { field: "otp", code: "invalid_type" },
+    ],
+  });
   expect(hasRefreshCookie(response)).toBe(false);
-  const stored = await findUserCredentialsByEmail(api.db, credentials.email);
-  expect(stored?.id).toBe(response.body.id);
-  expect(Boolean(stored?.password_hash != null && stored.password_hash !== credentials.password)).toBe(true);
-  expect(await verifyPassword(credentials.password, stored!.password_hash!)).toBe(true);
+  expect(await findUserCredentialsByEmail(api.db, credentials.email)).toBeNull();
   expect((await api.db.query("SELECT id FROM auth_sessions")).rowCount).toBe(0);
 });
 
-test("duplicate normalized signup email returns 409", async () => {
-  await register();
-  await api.post("/signup", { body: { ...registration, email: " PASSWORD@EXAMPLE.TEST " } })
-    .expect(409, { error: "account_already_exists" });
-});
-
 test("invalid signup input returns 400 without registering a user", async () => {
-  await api.post("/signup", { body: { ...registration, password: "short" } }).expect(400);
+  await api.post("/signup", { body: { ...registration, password: "short", challengeId: randomUUID(), otp: "123456" } })
+    .expect(400, { error: "invalid_request_body", details: [{ field: "password", code: "too_small" }] });
   expect(await findUserCredentialsByEmail(api.db, credentials.email)).toBeNull();
 });
 
-test("password login returns an access token and a secure cookie backed by a hashed refresh token", async () => {
+test("password login for an unverified account returns an access token and a secure refresh cookie", async () => {
   const user = await register();
   const { body, cookie } = await login();
   expect(Object.keys(body).sort()).toEqual(["accessToken", "user"]);
   expect(body.user).toEqual(user);
+  expect(body.user.email_verified_at).toBeNull();
   expect(Number.isInteger(cookie.maxAge) && cookie.maxAge! > 604_790 && cookie.maxAge! <= 604_800).toBe(true);
   expect(cookie).toMatchObject({ httpOnly: true, sameSite: "lax", secure: true, path: authPath });
   expect(cookie.domain).toBeUndefined();

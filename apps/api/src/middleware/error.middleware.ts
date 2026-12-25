@@ -1,6 +1,7 @@
 import type { createLogger } from "@argus/logger";
 import type { ErrorRequestHandler } from "express";
 import { AccountAlreadyExistsError, InvalidCredentialsError } from "../modules/auth/auth.errors.js";
+import { InvalidCheckHistoryQueryError } from "../modules/monitor-check-history/monitor-check-history.errors.js";
 import { MonitorNotFoundError } from "../modules/monitor/monitor.errors.js";
 
 export function createErrorMiddleware(
@@ -20,6 +21,11 @@ export function createErrorMiddleware(
 
     if (error instanceof AccountAlreadyExistsError) {
       response.status(409).json({ error: "account_already_exists" });
+      return;
+    }
+
+    if (error instanceof InvalidCheckHistoryQueryError) {
+      response.status(400).json({ error: "invalid_request_query", details: [{ field: error.field, code: "custom" }] });
       return;
     }
 

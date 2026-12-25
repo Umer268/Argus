@@ -27,6 +27,27 @@ export interface MonitorCheck {
   error_message: string | null;
 }
 
+export type MonitorCheckHistoryItem = Pick<
+  MonitorCheck,
+  "id" | "monitor_id" | "scheduled_at" | "response_time_ms" | "status_code" | "response_size_bytes"
+  | "is_success" | "error_type" | "error_message"
+> & {
+  monitor_name: string;
+  started_at: string;
+  completed_at: string;
+};
+
+export interface MonitorCheckHistoryOptions {
+  monitor_id?: string;
+  from: string;
+  to: string;
+  is_success?: boolean;
+  status_code?: number;
+  error_type?: MonitorCheckErrorType;
+  limit: number;
+  before?: Pick<MonitorCheckHistoryItem, "scheduled_at" | "id">;
+}
+
 export interface CreateMonitorCheckInput {
   monitor_id: string;
   outbox_event_id: string;

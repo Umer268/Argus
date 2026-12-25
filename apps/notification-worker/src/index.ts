@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { createDatabasePool, finalizeExhaustedNotifications } from "@argus/database";
+import { getEmailProvider } from "@argus/email";
 import { createLogger } from "@argus/logger";
 import { createNotificationWorker, createWorkerRedisConnection, outboxJobIdSchema } from "@argus/queue";
 import { loadNotificationWorkerConfig, type NotificationWorkerConfig } from "./config/env.js";
-import { getEmailProvider } from "./email/resend.provider.js";
 import { createNotificationProcessor } from "./notification.processor.js";
 import { createNotificationService } from "./notification.service.js";
 

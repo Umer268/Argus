@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { createDatabasePool, findRefreshTokenByHash, findSessionById } from "@argus/database";
+import { createDatabasePool, createUser, findRefreshTokenByHash, findSessionById } from "@argus/database";
 import { createLogger } from "@argus/logger";
 import { parseSetCookie } from "cookie";
 import { parse } from "dotenv";
@@ -10,6 +10,7 @@ import { runner } from "node-pg-migrate";
 import { createClient } from "redis";
 import supertest, { type Response } from "supertest";
 import { afterAll, beforeAll, beforeEach } from "vitest";
+import { hashPassword } from "../../src/modules/auth/auth.password.js";
 import { hashRefreshToken } from "../../src/modules/auth/auth.refresh-token.js";
 
 export const authPath = "/api/v1/auth";
@@ -76,7 +77,7 @@ export function hasRefreshCookie(response: Response): boolean {
   return Array.isArray(headers) && headers.some((value: string) => value.startsWith(refreshCookieName + "="));
 }
 
-export function createIntegrationContext() {
+export function createIntegrationContext({ signupOtpRecipient }: { signupOtpRecipient?: string } = {}) {
   const { databaseUrl, redisUrl } = testConnections();
   const schema = "argus_integration_" + randomBytes(8).toString("hex");
   const prefix = schema + ":";
@@ -148,6 +149,18 @@ export function createIntegrationContext() {
       FRONTEND_ORIGIN: frontendOrigin,
       GOOGLE_CLIENT_ID: googleClientId,
       JWT_SECRET: signingKey.toString("base64url"),
+      EMAIL_OTP_SECRET: signupOtpRecipient ? randomBytes(32).toString("base64url") : "",
+      EMAIL_DELIVERY_MODE: signupOtpRecipient ? "test" : "disabled",
+      RESEND_TEST_RECIPIENT: signupOtpRecipient ?? "",
+      RESEND_API_KEY: signupOtpRecipient ? "mock-resend-key" : "",
+      EMAIL_FROM: signupOtpRecipient ? "Argus <alerts@example.test>" : "",
+      EMAIL_PROVIDER_TIMEOUT_MS: "10000",
+      EMAIL_OTP_TTL_SECONDS: "600",
+      EMAIL_OTP_MAX_ATTEMPTS: "5",
+      EMAIL_OTP_RESEND_COOLDOWN_SECONDS: "60",
+      EMAIL_OTP_IP_MAX_REQUESTS: "10",
+      EMAIL_OTP_IP_WINDOW_SECONDS: "3600",
+      EMAIL_OTP_GLOBAL_DAILY_LIMIT: "30",
       JWT_ACCESS_TOKEN_TTL_SECONDS: "900",
       REFRESH_SESSION_TTL_SECONDS: "604800",
     });
@@ -191,6 +204,9 @@ export function createIntegrationContext() {
   return {
     get app() { return app; },
     db, redis, databaseUrl, redisUrl, logger, signingKey, schema, findCookieSession, migrate,
+    async createPasswordUser({ email, name, password }: { email: string; name: string; password: string }) {
+      return createUser(db, { email, name, password_hash: await hashPassword(password) });
+    },
     post: (path: string, options?: PostOptions) => authPost(app, path, options),
   };
 }

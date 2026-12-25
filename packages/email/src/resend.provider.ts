@@ -1,14 +1,14 @@
 import { Resend } from "resend";
-import { loadEmailConfig, type EmailConfig } from "../config/env.js";
+import { parseEmailConfig, type EmailConfig } from "./email.config.js";
 import { classifyResendError } from "./email.errors.js";
-import { isNotificationIdempotencyKey, type EmailProvider } from "./email.provider.js";
+import { isEmailIdempotencyKey, type EmailProvider } from "./email.provider.js";
 
 const idempotencyRetentionMs = 24 * 60 * 60 * 1000;
 const databaseClockSkewMs = 1_000;
 let emailProvider: EmailProvider | undefined;
 
 export function getEmailProvider(config?: EmailConfig): EmailProvider {
-  return emailProvider ??= createEmailProvider(config ?? loadEmailConfig());
+  return emailProvider ??= createEmailProvider(config ?? parseEmailConfig(process.env));
 }
 
 function createEmailProvider(config: EmailConfig): EmailProvider {
@@ -25,7 +25,7 @@ function createEmailProvider(config: EmailConfig): EmailProvider {
     async sendEmail({ sender, recipient, subject, html, text, idempotencyKey }, firstAttemptAt) {
       if (recipient !== config.RESEND_TEST_RECIPIENT) return { kind: "permanent_failure", code: "test_recipient_mismatch" };
       if (sender !== config.EMAIL_FROM) return { kind: "permanent_failure", code: "sender_mismatch" };
-      if (!isNotificationIdempotencyKey(idempotencyKey)) return { kind: "permanent_failure", code: "invalid_idempotency_key" };
+      if (!isEmailIdempotencyKey(idempotencyKey)) return { kind: "permanent_failure", code: "invalid_idempotency_key" };
 
       const now = Date.now();
       const firstAttemptMs = firstAttemptAt?.getTime();

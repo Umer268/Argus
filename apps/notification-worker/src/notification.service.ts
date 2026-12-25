@@ -3,6 +3,7 @@ import {
   claimNotification,
   finalizeExhaustedNotifications,
   findNotificationById,
+  hasVerifiedNotificationRecipient,
   markNotificationSent,
   recordNotificationFailure,
   suppressNotification,
@@ -12,9 +13,8 @@ import {
   type PreparedNotificationEmail,
 } from "@argus/database";
 import type { IncidentNotificationJob } from "@argus/queue";
-import { createNotificationIdempotencyKey, type EmailProvider } from "./email/email.provider.js";
+import { createNotificationIdempotencyKey, type EmailFailure, type EmailProvider, type SendEmailResult } from "@argus/email";
 import { renderIncidentOpenedEmail, renderIncidentResolvedEmail } from "./email/email.templates.js";
-import type { EmailFailure, SendEmailResult } from "./email/email.types.js";
 
 type Database = Parameters<typeof findNotificationById>[0];
 
@@ -86,7 +86,7 @@ export function createNotificationService(
     if (notification.incident_id !== incidentId || notification.event_type !== eventType) return { status: "mismatched" };
     if (notification.status !== "PENDING") return { status: "terminal" };
 
-    if (notification.recipient !== delivery.recipient) {
+    if (notification.recipient !== delivery.recipient || !await hasVerifiedNotificationRecipient(db, notificationId)) {
       const status = await suppressNotification(db, notificationId);
       return status ? { status } : refreshPending(notificationId);
     }

@@ -12,6 +12,13 @@ export class GoogleAccountConflictError extends AccountAlreadyExistsError {
   }
 }
 
+export class InvalidSignupOtpError extends Error {
+  constructor(readonly status: "invalid_code" | "attempts_exhausted") {
+    super("A valid signup verification code is required.");
+    this.name = "InvalidSignupOtpError";
+  }
+}
+
 export class InvalidCredentialsError extends Error {
   constructor() {
     super("Invalid email or password.");

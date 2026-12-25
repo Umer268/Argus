@@ -1,6 +1,8 @@
 import { fileURLToPath } from "node:url";
+import { parseEmailConfig } from "@argus/email";
 import dotenv from "dotenv";
 import { z } from "zod";
+import type { EmailVerificationSettings } from "../modules/auth/email-verification/email-verification.service.js";
 
 if (process.env.NODE_ENV === undefined || process.env.NODE_ENV === "development") {
   const { error } = dotenv.config({
@@ -56,6 +58,23 @@ const envSchema = z.object({
     .transform(Number)
     .default(604_800),
   GOOGLE_CLIENT_ID: z.string().trim().optional(),
+  EMAIL_OTP_SECRET: z.preprocess((value) => value === "" ? undefined : value, z.string().transform((value, context) => {
+    const key = Buffer.from(value, "base64url");
+    if (key.length < 32 || key.toString("base64url") !== value || key.every((byte) => byte === key[0])) {
+      context.addIssue({ code: "custom", message: "Expected at least 32 random bytes encoded as unpadded base64url." });
+      return z.NEVER;
+    }
+    return key;
+  }).optional()),
+  EMAIL_OTP_TTL_SECONDS: z.literal("600").transform(Number).default(600),
+  EMAIL_OTP_MAX_ATTEMPTS: z.literal("5").transform(Number).default(5),
+  EMAIL_OTP_RESEND_COOLDOWN_SECONDS: z.literal("60").transform(Number).default(60),
+  EMAIL_OTP_IP_MAX_REQUESTS: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().positive()).default(10),
+  EMAIL_OTP_IP_WINDOW_SECONDS: z.string().regex(/^\d+$/).transform(Number)
+    .pipe(z.int().min(1).max(2_147_483_647)).default(3_600),
+  EMAIL_OTP_GLOBAL_DAILY_LIMIT: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().positive()).default(30),
+}).refine(({ EMAIL_OTP_SECRET, JWT_SECRET }) => !EMAIL_OTP_SECRET || !EMAIL_OTP_SECRET.equals(Buffer.from(JWT_SECRET, "base64url")), {
+  path: ["EMAIL_OTP_SECRET"], message: "Must be generated independently of JWT_SECRET.",
 });
 
 const result = envSchema.safeParse(process.env);
@@ -65,3 +84,15 @@ if (!result.success) {
 }
 
 export const env = result.data;
+
+export function loadEmailVerificationSettings(): EmailVerificationSettings {
+  if (!env.EMAIL_OTP_SECRET) throw new Error("EMAIL_OTP_SECRET is required for email verification.");
+  return {
+    email: parseEmailConfig(process.env),
+    secret: env.EMAIL_OTP_SECRET,
+    ttlSeconds: env.EMAIL_OTP_TTL_SECONDS,
+    maxAttempts: env.EMAIL_OTP_MAX_ATTEMPTS,
+    resendCooldownSeconds: env.EMAIL_OTP_RESEND_COOLDOWN_SECONDS,
+    globalDailyLimit: env.EMAIL_OTP_GLOBAL_DAILY_LIMIT,
+  };
+}

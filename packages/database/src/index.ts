@@ -5,6 +5,8 @@ export {
   findUserByEmail,
   findUserById,
   findUserCredentialsByEmail,
+  lockUserById,
+  markUserEmailVerified,
 } from "./repositories/user.repository.js";
 export {
   createAuthIdentity,
@@ -46,6 +48,7 @@ export {
   createNotification,
   findNotificationById,
   findNotificationByIncidentEvent,
+  hasVerifiedNotificationRecipient,
   claimNotification,
   markNotificationSent,
   recordNotificationFailure,
@@ -67,13 +70,38 @@ export type {
   RecordNotificationFailureOptions,
   FinalizeExhaustedNotificationsOptions,
 } from "./types/notification.types.js";
-export { insertMonitorCheck, findMonitorCheckBySlot } from "./repositories/monitor-check.repository.js";
+export {
+  insertMonitorCheck,
+  findMonitorCheckBySlot,
+  listMonitorCheckHistory,
+  monitorCheckErrorTypes,
+} from "./repositories/monitor-check.repository.js";
 export type {
   MonitorCheck,
   CreateMonitorCheckInput,
   MonitorCheckErrorType,
+  MonitorCheckHistoryItem,
+  MonitorCheckHistoryOptions,
   InsertMonitorCheckResult,
 } from "./types/monitor-check.types.js";
+export { readDashboardOverview } from "./repositories/dashboard.repository.js";
+export type {
+  DashboardOverview,
+  DashboardMonitorSummary,
+  DashboardCheckSummary,
+  DashboardIncidentSummary,
+  DashboardIncident,
+  DashboardAttentionMonitor,
+  DashboardTimeBucket,
+} from "./types/dashboard.types.js";
+export { findMonitorAnalytics } from "./repositories/monitor-analytics.repository.js";
+export type {
+  MonitorAnalytics,
+  MonitorAnalyticsBucket,
+  MonitorAnalyticsCounts,
+  MonitorAnalyticsSummary,
+  MonitorStatusCodeCount,
+} from "./types/monitor-analytics.types.js";
 export { findDueMonitorsForUpdate, updateNextCheckAt, type DueMonitor } from "./repositories/scheduler.repository.js";
 export {
   insertOutboxEvent,

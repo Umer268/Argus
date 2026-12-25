@@ -30,7 +30,7 @@ import {
 } from "@argus/queue";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createIntegrationContext } from "../../../api/tests/integration/setup.js";
-import { createNotificationIdempotencyKey, type EmailProvider } from "../../src/email/email.provider.js";
+import { createNotificationIdempotencyKey, type EmailProvider } from "@argus/email";
 import { createNotificationProcessor } from "../../src/notification.processor.js";
 import { createNotificationService, type NotificationServiceOptions } from "../../src/notification.service.js";
 
@@ -46,7 +46,7 @@ const runProcess = promisify(execFile);
 let notification: Notification;
 
 async function fixture(eventType: NotificationEventType = "OPENED", email = recipient) {
-  const owner = await createUser(db, { name: "Test Owner", email });
+  const owner = await createUser(db, { name: "Test Owner", email, email_verified_at: new Date() });
   const monitor = await createMonitorWithState(db, owner.id, { name: "Probe", url: "https://example.test/" });
   return withTransaction(db, async (client) => {
     const result = await createIncident(client, {
@@ -88,6 +88,17 @@ function service(options: Partial<NotificationServiceOptions> = {}) {
 function deliver(options?: Partial<NotificationServiceOptions>, row = notification) {
   return service(options)(payload(row), row.event_type);
 }
+
+test.each(["unverified", "changed"])("suppresses an allowlisted recipient whose owner email is %s", async (state) => {
+  if (state === "unverified") {
+    await db.query("UPDATE users SET email_verified_at = NULL WHERE email = $1", [recipient]);
+  } else {
+    await db.query("UPDATE users SET email = $2 WHERE email = $1", [recipient, "changed@example.test"]);
+  }
+  expect(await deliver()).toEqual({ status: "SUPPRESSED" });
+  expect(await read()).toMatchObject({ status: "SUPPRESSED", attempts: 0, last_error: "recipient_ineligible" });
+  expect(send).not.toHaveBeenCalled();
+});
 
 function prepared(row = notification) {
   return {

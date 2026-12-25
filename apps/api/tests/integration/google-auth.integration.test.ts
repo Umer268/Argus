@@ -71,9 +71,9 @@ test("verified Google signup persists a Google identity and sets a refresh cooki
   });
   expect(Object.keys(response.body).sort()).toEqual(["accessToken", "user"]);
   expect(Object.keys(response.body.user).sort()).toEqual([
-    "avatar_url", "created_at", "email", "id", "name", "updated_at",
+    "avatar_url", "created_at", "email", "email_verified_at", "id", "name", "updated_at",
   ]);
-  expect(response.body.user).toMatchObject({ email, avatar_url: "https://example.test/avatar.png" });
+  expect(response.body.user).toMatchObject({ email, avatar_url: "https://example.test/avatar.png", email_verified_at: null });
   const identity = await findIdentityByProvider(api.db, "google", subject);
   expect(identity?.user_id).toBe(response.body.user.id);
   const { session } = await api.findCookieSession(responseCookie(response).value);
@@ -129,8 +129,7 @@ test("simultaneous use of one Google challenge admits only one request", async (
 });
 
 test("a verified Google email does not automatically link an existing password account", async () => {
-  await api.post("/signup", { body: { email, name: "Password User", password: "synthetic-password-for-auth" } })
-    .expect(201);
+  await api.createPasswordUser({ email, name: "Password User", password: "synthetic-password-for-auth" });
   const issued = await challenge();
   acceptGoogleToken(issued.nonce);
   const conflict = await submit(issued.cookie.pair).expect(409, { error: "account_already_exists" });

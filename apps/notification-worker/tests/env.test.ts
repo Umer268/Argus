@@ -1,5 +1,6 @@
 import { expect, test } from "vitest";
-import { parseEmailConfig, parseNotificationWorkerConfig } from "../src/config/env.js";
+import { parseEmailConfig } from "@argus/email";
+import { parseNotificationWorkerConfig } from "../src/config/env.js";
 
 const testConfig = {
   EMAIL_DELIVERY_MODE: "test",
@@ -49,5 +50,5 @@ test("rejects unbounded timeouts, multiple mailboxes, and header controls withou
     .toThrow("RESEND_TEST_RECIPIENT");
   expect(() => parseEmailConfig({ ...testConfig, EMAIL_FROM: "Argus\r\n <alerts@example.test>" })).toThrow("EMAIL_FROM");
   expect(() => parseEmailConfig({ ...testConfig, RESEND_API_KEY: "secret with a space" }))
-    .toThrow(/^Invalid notification email configuration \(RESEND_API_KEY\)\.$/);
+    .toThrow(/^Invalid email configuration \(RESEND_API_KEY\)\.$/);
 });

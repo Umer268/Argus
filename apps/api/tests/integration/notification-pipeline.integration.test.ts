@@ -31,7 +31,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { executeHttpCheck } from "../../../monitor-worker/src/http/http.executor.js";
 import type { HttpCheckResult } from "../../../monitor-worker/src/http/http.types.js";
 import { createMonitorProcessor } from "../../../monitor-worker/src/monitor.processor.js";
-import type { EmailProvider } from "../../../notification-worker/src/email/email.provider.js";
+import type { EmailProvider } from "@argus/email";
 import { createNotificationProcessor } from "../../../notification-worker/src/notification.processor.js";
 import { createNotificationService } from "../../../notification-worker/src/notification.service.js";
 import { routeOutboxEvent } from "../../../outbox-publisher/src/publisher.router.js";
@@ -54,7 +54,7 @@ let monitor: Monitor;
 let anchor: Date;
 
 beforeEach(async () => {
-  const owner = await createUser(db, { name: "Pipeline Owner", email: recipient });
+  const owner = await createUser(db, { name: "Pipeline Owner", email: recipient, email_verified_at: new Date() });
   monitor = await createMonitorWithState(db, owner.id, {
     name: "Pipeline API", url: "https://pipeline.example.test/", interval_seconds: 3600,
     failure_threshold: 2, recovery_threshold: 2,

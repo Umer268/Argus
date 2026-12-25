@@ -25,9 +25,9 @@ const endpoints = [
 
 async function signUp(email = "monitor-owner@example.test") {
   const credentials = { email, password: "synthetic-monitor-api-password" };
-  const { body: user } = await api.post("/signup", { body: { name: "Monitor Owner", ...credentials } }).expect(201);
+  await api.createPasswordUser({ name: "Monitor Owner", ...credentials });
   const { body } = await api.post("/login", { body: credentials }).expect(200);
-  return { user, authorization: `Bearer ${body.accessToken}` };
+  return { user: body.user, authorization: `Bearer ${body.accessToken}` };
 }
 
 function createMonitor(authorization: string, input: Partial<CreateMonitorBody> = {}) {

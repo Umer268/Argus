@@ -13,12 +13,14 @@ import {
   AccountAlreadyExistsError,
   GoogleAccountConflictError,
   InvalidCredentialsError,
+  InvalidSignupOtpError,
 } from "./auth.errors.js";
 import type { GoogleUserProfile } from "./auth.google.js";
 import { hashPassword, verifyPassword } from "./auth.password.js";
 import type { LoginInput, SignupInput } from "./auth.schemas.js";
 import { createAuthSession } from "./auth.session.service.js";
 import { generateAccessToken } from "./auth.token.js";
+import type { createEmailVerificationService } from "./email-verification/email-verification.service.js";
 
 const googleProvider = "google";
 
@@ -48,14 +50,21 @@ function isUniqueViolation(error: unknown): error is { code: "23505"; constraint
 export async function signup(
   db: Parameters<typeof createUser>[0],
   input: SignupInput,
+  verification: Pick<ReturnType<typeof createEmailVerificationService>, "verifySignupOtp" | "finalizeSignupOtp">,
 ): Promise<User> {
+  const challenge = await verification.verifySignupOtp(input.email, input.challengeId, input.otp);
+  if (challenge.status !== "verified") {
+    throw new InvalidSignupOtpError(challenge.status);
+  }
   const passwordHash = await hashPassword(input.password);
 
+  let user: User;
   try {
-    return await createUser(db, {
+    user = await createUser(db, {
       name: input.name.trim(),
-      email: input.email,
+      email: challenge.email,
       password_hash: passwordHash,
+      email_verified_at: new Date(),
     });
   } catch (error) {
     if (isUniqueViolation(error) && error.constraint === "users_email_key") {
@@ -63,6 +72,10 @@ export async function signup(
     }
     throw error;
   }
+
+  // A committed signup still succeeds if Redis cleanup fails. The challenge keeps its original TTL.
+  await verification.finalizeSignupOtp(challenge).catch(() => {});
+  return user;
 }
 
 export async function login(

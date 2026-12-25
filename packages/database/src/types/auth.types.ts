@@ -2,6 +2,7 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  email_verified_at: Date | null;
   avatar_url: string | null;
   created_at: Date;
   updated_at: Date;
@@ -18,6 +19,7 @@ export interface CreateUserInput {
   email: string;
   password_hash?: string | null;
   avatar_url?: string | null;
+  email_verified_at?: Date | null;
 }
 
 export interface AuthIdentity {

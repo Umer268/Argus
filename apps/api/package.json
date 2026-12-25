@@ -4,16 +4,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "pnpm --filter @argus/logger --filter @argus/database run build && tsx watch src/index.ts",
+    "dev": "pnpm --filter @argus/logger --filter @argus/database --filter @argus/email run build && tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "pnpm run test:unit && pnpm run test:integration",
     "test:unit": "vitest run tests/unit",
-    "test:integration": "pnpm --filter @argus/logger --filter @argus/database --filter @argus/queue run build && vitest run --config vitest.integration.config.ts"
+    "test:integration": "pnpm --filter @argus/logger --filter @argus/database --filter @argus/email --filter @argus/queue run build && vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
     "@argus/database": "workspace:*",
+    "@argus/email": "workspace:*",
     "@argus/logger": "workspace:*",
     "argon2": "^0.45.3",
     "cookie": "^2.0.2",

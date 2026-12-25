@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createNotificationIdempotencyKey } from "../src/email/email.provider.js";
-import type { SendEmailInput } from "../src/email/email.types.js";
+import { createEmailVerificationIdempotencyKey, createNotificationIdempotencyKey } from "../src/email.provider.js";
+import type { SendEmailInput } from "../src/email.types.js";
 
 const notificationId = "34c9f02e-abd9-4f57-93da-3b39f60823bc";
 const testRecipient = "resend-test@example.test";
@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 async function getProvider() {
-  const { getEmailProvider } = await import("../src/email/resend.provider.js");
+  const { getEmailProvider } = await import("../src/resend.provider.js");
   return getEmailProvider();
 }
 
@@ -61,6 +61,16 @@ test("uses a single provider and returns the message ID from a successful SDK re
   expect(JSON.parse(String(options?.body))).toEqual({
     from: email.sender, to: email.recipient, subject: email.subject, html: email.html, text: email.text,
   });
+});
+
+test("sends verification emails with an idempotency key separate from incident alerts", async () => {
+  const key = createEmailVerificationIdempotencyKey(notificationId);
+  fetchMock.mockResolvedValueOnce(Response.json({ id: "verification-message-id" }));
+  const provider = await getProvider();
+  expect(await provider.sendEmail({ ...email, idempotencyKey: key }, new Date())).toMatchObject({ kind: "accepted" });
+  expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Idempotency-Key"))
+    .toBe(`argus-email-verification/${notificationId}`);
+  expect(key).not.toBe(email.idempotencyKey);
 });
 
 test("reuses the exact key and request body on explicit retries after a timeout or concurrent send", async () => {

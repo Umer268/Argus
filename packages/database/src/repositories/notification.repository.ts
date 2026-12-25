@@ -52,6 +52,21 @@ export async function findNotificationById(
   return notification ?? null;
 }
 
+export async function hasVerifiedNotificationRecipient(
+  db: Pick<Pool, "query">,
+  notificationId: string,
+): Promise<boolean> {
+  const { rowCount } = await db.query(
+    `SELECT 1 FROM notifications AS n
+     JOIN incidents AS i ON i.id = n.incident_id
+     JOIN monitors AS m ON m.id = i.monitor_id
+     JOIN users AS u ON u.id = m.user_id
+     WHERE n.id = $1 AND u.email = n.recipient AND u.email_verified_at IS NOT NULL`,
+    [notificationId],
+  );
+  return rowCount === 1;
+}
+
 export async function findNotificationByIncidentEvent(
   db: Pick<Pool, "query">,
   incidentId: string,

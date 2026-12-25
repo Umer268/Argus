@@ -1,13 +1,15 @@
 import cors from "cors";
 import { json, Router, type RequestHandler } from "express";
-import { env } from "../../config/env.js";
+import { env, loadEmailVerificationSettings } from "../../config/env.js";
 import { requireAuth } from "../../middleware/auth.middleware.js";
 import type { RateLimitRedis } from "../../middleware/rate-limit.js";
 import { validateBody } from "../../middleware/validate.middleware.js";
 import type { GoogleChallengeRedis } from "./auth.challenge.js";
 import { createAuthController } from "./auth.controller.js";
 import { createAuthRateLimiters } from "./auth.rate-limit.js";
-import { emptyAuthBodySchema, googleLoginSchema, loginSchema, signupSchema } from "./auth.schemas.js";
+import { emptyAuthBodySchema, googleLoginSchema, loginSchema, requestSignupOtpSchema, signupSchema } from "./auth.schemas.js";
+import type { EmailVerificationRedis } from "./email-verification/email-verification.repository.js";
+import { createEmailVerificationService } from "./email-verification/email-verification.service.js";
 
 const parseJson = json({ limit: "100kb" });
 const authCors = cors({
@@ -36,11 +38,17 @@ const requireJson: RequestHandler = (request, response, next) => {
 
 export function createAuthRoutes(
   db: Parameters<typeof createAuthController>[0],
-  redis: GoogleChallengeRedis & RateLimitRedis,
+  redis: GoogleChallengeRedis & RateLimitRedis & EmailVerificationRedis,
 ) {
   const router = Router();
-  const controller = createAuthController(db, redis);
-  const rateLimit = createAuthRateLimiters(redis);
+  const settings = env.EMAIL_OTP_SECRET ? loadEmailVerificationSettings() : undefined;
+  const controller = createAuthController(db, redis, settings && {
+    ttlSeconds: settings.ttlSeconds, resendCooldownSeconds: settings.resendCooldownSeconds,
+    verification: createEmailVerificationService({ db, redis, settings }),
+  });
+  const rateLimit = createAuthRateLimiters(redis, {
+    maxRequests: env.EMAIL_OTP_IP_MAX_REQUESTS, windowMs: env.EMAIL_OTP_IP_WINDOW_SECONDS * 1_000,
+  });
   const cookieRequest = [requireFrontendOrigin, requireJson];
   const emptyBody = validateBody(emptyAuthBodySchema);
 
@@ -51,6 +59,7 @@ export function createAuthRoutes(
   router.options(["/login", "/google/challenge", "/google", "/refresh", "/logout"], requireFrontendOrigin, authCors);
   router.use(authCors);
 
+  router.post("/signup/request-otp", rateLimit.requestSignupOtpIp, parseJson, validateBody(requestSignupOtpSchema), controller.requestSignupOtp);
   router.post("/signup", rateLimit.signup, parseJson, validateBody(signupSchema), controller.signup);
   router.post(
     "/login", cookieRequest, rateLimit.loginIp, parseJson, validateBody(loginSchema), rateLimit.loginEmail,

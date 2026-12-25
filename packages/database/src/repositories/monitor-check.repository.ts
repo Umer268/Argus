@@ -4,6 +4,8 @@ import type {
   InsertMonitorCheckResult,
   MonitorCheck,
   MonitorCheckErrorType,
+  MonitorCheckHistoryItem,
+  MonitorCheckHistoryOptions,
 } from "../types/monitor-check.types.js";
 
 const checkColumns = `id::text AS id, monitor_id, outbox_event_id, config_version, worker_id,
@@ -20,6 +22,53 @@ const errorDescriptions: Record<MonitorCheckErrorType, string> = {
   RESPONSE_TOO_LARGE: "Response exceeded the size limit",
   NETWORK_ERROR: "Network request failed",
 };
+
+export const monitorCheckErrorTypes = Object.keys(errorDescriptions) as MonitorCheckErrorType[];
+
+/** Return null for a missing or unowned monitor, including when it has no matching checks. */
+export async function listMonitorCheckHistory(
+  db: Pick<Pool, "query">,
+  userId: string,
+  options: MonitorCheckHistoryOptions,
+): Promise<MonitorCheckHistoryItem[] | null> {
+  const values: (string | boolean | number)[] = [userId, options.from, options.to];
+  const filters = ["c.monitor_id = m.id", "c.scheduled_at >= $2::timestamptz", "c.scheduled_at < $3::timestamptz"];
+  if (options.is_success !== undefined) filters.push(`c.is_success = $${values.push(options.is_success)}`);
+  if (options.status_code !== undefined) filters.push(`c.status_code = $${values.push(options.status_code)}`);
+  if (options.error_type !== undefined) filters.push(`c.error_type = $${values.push(options.error_type)}`);
+  if (options.before) {
+    const scheduledAt = values.push(options.before.scheduled_at);
+    const id = values.push(options.before.id);
+    filters.push(`(c.scheduled_at, c.id) < ($${scheduledAt}::timestamptz, $${id}::bigint)`);
+  }
+
+  const monitorFilter = options.monitor_id === undefined ? "" : `AND m.id = $${values.push(options.monitor_id)}`;
+  // The left join keeps an owned monitor visible when no check matches. Both scans include archived monitors.
+  const join = options.monitor_id === undefined ? "JOIN" : "LEFT JOIN";
+  const limit = values.push(options.limit);
+  type HistoryRow = Omit<MonitorCheckHistoryItem, "error_message"> | { id: null };
+  const { rows } = await db.query<HistoryRow>(
+    `SELECT checks.id::text AS id, m.id AS monitor_id, m.name AS monitor_name,
+       to_char(checks.scheduled_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS scheduled_at,
+       to_char(checks.started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS started_at,
+       to_char(checks.completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS completed_at,
+       checks.response_time_ms, checks.status_code, checks.response_size_bytes::text AS response_size_bytes,
+       checks.is_success, checks.error_type
+     FROM monitors AS m ${join} LATERAL (
+       SELECT c.id, c.scheduled_at, c.started_at, c.completed_at, c.response_time_ms,
+         c.status_code, c.response_size_bytes, c.is_success, c.error_type
+       FROM monitor_checks AS c WHERE ${filters.join(" AND ")}
+       ORDER BY c.scheduled_at DESC, c.id DESC LIMIT $${limit}
+     ) AS checks ON TRUE
+     WHERE m.user_id = $1 ${monitorFilter}
+     ORDER BY checks.scheduled_at DESC, checks.id DESC LIMIT $${limit}`,
+    values,
+  );
+  if (options.monitor_id !== undefined && rows.length === 0) return null;
+  return rows.flatMap((row) => row.id === null ? [] : [{
+    ...row, error_message: row.error_type === null ? null : errorDescriptions[row.error_type] ?? null,
+  }]);
+}
 
 /** Insert a completed check on the caller's transaction. */
 export async function insertMonitorCheck(client: PoolClient, input: CreateMonitorCheckInput): Promise<InsertMonitorCheckResult> {

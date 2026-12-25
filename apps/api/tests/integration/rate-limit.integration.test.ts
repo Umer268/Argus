@@ -37,8 +37,8 @@ function expectLimited(response: Response): number {
   return retryAfter;
 }
 
-async function signup() {
-  await api.post("/signup", { body: { email: registeredEmail, password, name: "Rate Test" } }).expect(201);
+async function registerPasswordUser() {
+  await api.createPasswordUser({ email: registeredEmail, password, name: "Rate Test" });
 }
 
 test("requests at the limit succeed and excessive requests return 429 with remaining Retry-After", async () => {
@@ -92,7 +92,7 @@ test("concurrent requests get only the configured number of admissions", async (
 });
 
 test("password login counts both IP and normalized email without revealing account existence", async () => {
-  await signup();
+  await registerPasswordUser();
   const unknownEmail = "unregistered@example.test";
   const wrongPassword = "incorrect-password";
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -121,6 +121,7 @@ test("password login counts both IP and normalized email without revealing accou
 
 test.each([
   ["/signup", "auth:signup:ip", 5, 60 * 60_000],
+  ["/signup/request-otp", "auth:signup:otp:ip", 10, 60 * 60_000],
   ["/google/challenge", "auth:google:challenge:ip", 30, 15 * 60_000],
   ["/google", "auth:google:login:ip", 30, 15 * 60_000],
   ["/refresh", "auth:refresh:ip", 60, 60_000],
@@ -133,13 +134,13 @@ test.each([
 });
 
 test("an unavailable Redis connection fails closed without preventing logout", async () => {
-  await signup();
+  await registerPasswordUser();
   const login = await api.post("/login", { body: { email: registeredEmail, password } }).expect(200);
   const cookie = responseCookie(login);
   const disconnected = createClient({ url: api.redisUrl, disableOfflineQueue: true });
   const { createApp } = await import("../../src/app.js");
   const offline = createApp(api.db, api.logger, disconnected);
-  for (const path of ["/signup", "/login", "/google/challenge", "/google", "/refresh"]) {
+  for (const path of ["/signup", "/signup/request-otp", "/login", "/google/challenge", "/google", "/refresh"]) {
     const response = await authPost(offline, path, { cookie: cookie.pair }).expect(503);
     expect(response.body).toEqual({ error: "rate_limit_unavailable" });
     expect(hasRefreshCookie(response)).toBe(false);

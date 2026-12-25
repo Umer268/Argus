@@ -1,26 +1,7 @@
 import { fileURLToPath } from "node:url";
+import { parseEmailConfig, type EmailConfig } from "@argus/email";
 import dotenv from "dotenv";
 import { z } from "zod";
-
-const mailbox = z.email();
-const sender = z.string().refine((value) => {
-  if (/[\p{Cc}\p{Cf}\u2028\u2029]/u.test(value)) return false;
-  const address = /^[^<>,]+ <([^<>]+)>$/.exec(value)?.[1] ?? value;
-  return mailbox.safeParse(address).success;
-});
-const timeoutMs = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(60_000)).default(10_000);
-const configSchema = z.discriminatedUnion("EMAIL_DELIVERY_MODE", [
-  z.object({ EMAIL_DELIVERY_MODE: z.literal("disabled"), EMAIL_PROVIDER_TIMEOUT_MS: timeoutMs }),
-  z.object({
-    EMAIL_DELIVERY_MODE: z.literal("test"),
-    EMAIL_PROVIDER_TIMEOUT_MS: timeoutMs,
-    RESEND_API_KEY: z.string().regex(/^[\x21-\x7E]+$/),
-    EMAIL_FROM: sender,
-    RESEND_TEST_RECIPIENT: mailbox,
-  }),
-]);
-
-export type EmailConfig = z.infer<typeof configSchema>;
 
 const positiveInteger = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(2_147_483_647));
 const workerConfigSchema = z.object({
@@ -37,17 +18,6 @@ const workerConfigSchema = z.object({
 export type NotificationWorkerConfig = Extract<EmailConfig, { EMAIL_DELIVERY_MODE: "disabled" }>
   | (Extract<EmailConfig, { EMAIL_DELIVERY_MODE: "test" }> & z.infer<typeof workerConfigSchema>);
 
-export function parseEmailConfig(settings: NodeJS.ProcessEnv): EmailConfig {
-  const result = configSchema.safeParse({
-    ...settings,
-    EMAIL_DELIVERY_MODE: settings.EMAIL_DELIVERY_MODE ?? "disabled",
-  });
-  if (result.success) return result.data;
-
-  const fields = result.error.issues.map(({ path }) => path.join("."));
-  throw new Error(`Invalid notification email configuration (${fields.join(", ")}).`);
-}
-
 function loadSettings(): NodeJS.ProcessEnv {
   const settings = { ...process.env };
   if (settings.NODE_ENV === undefined || settings.NODE_ENV === "development") {
@@ -61,10 +31,6 @@ function loadSettings(): NodeJS.ProcessEnv {
     }
   }
   return settings;
-}
-
-export function loadEmailConfig(): EmailConfig {
-  return parseEmailConfig(loadSettings());
 }
 
 export function parseNotificationWorkerConfig(settings: NodeJS.ProcessEnv): NotificationWorkerConfig {

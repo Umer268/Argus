@@ -9,11 +9,12 @@ import {
   type GoogleChallengeRedis,
 } from "./auth.challenge.js";
 import { clearRefreshTokenCookie, readRefreshTokenCookie, setRefreshTokenCookie } from "./auth.cookies.js";
-import { InvalidCredentialsError, InvalidRefreshTokenError } from "./auth.errors.js";
+import { InvalidCredentialsError, InvalidRefreshTokenError, InvalidSignupOtpError } from "./auth.errors.js";
 import { verifyGoogleIdToken } from "./auth.google.js";
-import type { GoogleLoginInput, LoginInput, SignupInput } from "./auth.schemas.js";
+import type { GoogleLoginInput, LoginInput, RequestSignupOtpInput, SignupInput } from "./auth.schemas.js";
 import { authenticateWithGoogle, getCurrentUser, login, signup } from "./auth.service.js";
 import { revokeAuthSession, rotateRefreshToken } from "./auth.session.service.js";
+import type { createEmailVerificationService, EmailVerificationSettings } from "./email-verification/email-verification.service.js";
 
 const secureCookies = env.NODE_ENV === "production";
 const challengeCookieName = secureCookies ? "__Host-argus_google_challenge" : "argus_google_challenge";
@@ -27,11 +28,54 @@ const challengeCookieOptions: CookieOptions = {
 export function createAuthController(
   db: Parameters<typeof authenticateWithGoogle>[0],
   redis: GoogleChallengeRedis,
+  signupOtp?: Pick<EmailVerificationSettings, "ttlSeconds" | "resendCooldownSeconds"> & {
+    verification: ReturnType<typeof createEmailVerificationService>;
+  },
 ) {
+  const requestSignupOtpHandler: RequestHandler<Record<string, string>, unknown, RequestSignupOtpInput> =
+    async (request, response) => {
+      if (!signupOtp) {
+        response.status(503).json({ error: "signup_unavailable" });
+        return;
+      }
+      let result;
+      try {
+        result = await signupOtp.verification.requestSignupOtp(request.body.email);
+      } catch {
+        response.status(503).json({ error: "signup_unavailable" });
+        return;
+      }
+      if ("retryAfterSeconds" in result) {
+        response.set("Retry-After", String(result.retryAfterSeconds));
+        response.status(429).json({ error: "rate_limit_exceeded" });
+      } else if ("challengeId" in result) {
+        response.status(202).json({
+          challengeId: result.challengeId,
+          expiresInSeconds: signupOtp.ttlSeconds,
+          resendCooldownSeconds: signupOtp.resendCooldownSeconds,
+        });
+      } else {
+        response.status(503).json({ error: "signup_unavailable" });
+      }
+    };
+
   const signupHandler: RequestHandler<Record<string, string>, unknown, SignupInput> =
     async (request, response) => {
-      const user = await signup(db, request.body);
-      response.status(201).json(user);
+      if (!signupOtp) {
+        response.status(503).json({ error: "signup_unavailable" });
+        return;
+      }
+      try {
+        const user = await signup(db, request.body, signupOtp.verification);
+        response.status(201).json(user);
+      } catch (error) {
+        if (!(error instanceof InvalidSignupOtpError)) throw error;
+        if (error.status === "attempts_exhausted") {
+          response.status(429).json({ error: "signup_otp_attempts_exhausted" });
+        } else {
+          response.status(400).json({ error: "invalid_signup_otp" });
+        }
+      }
     };
 
   const loginHandler: RequestHandler<Record<string, string>, unknown, LoginInput> =
@@ -135,6 +179,7 @@ export function createAuthController(
   };
 
   return {
+    requestSignupOtp: requestSignupOtpHandler,
     signup: signupHandler,
     login: loginHandler,
     googleChallenge: googleChallengeHandler,
