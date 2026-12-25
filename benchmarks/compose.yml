@@ -1,0 +1,29 @@
+name: argus-benchmarks
+services:
+  postgres:
+    image: postgres:16-alpine
+    ports: ["127.0.0.1:55433:5432"]
+    environment:
+      POSTGRES_USER: argus_benchmark
+      POSTGRES_DB: argus_benchmark
+      POSTGRES_PASSWORD: ${BENCH_POSTGRES_PASSWORD:?Set the benchmark environment file}
+    command: ["postgres", "-c", "argus.benchmark=isolated", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track=all"]
+    volumes: ["benchmark_pg:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "argus_benchmark", "-d", "argus_benchmark"]
+      interval: 1s
+      timeout: 3s
+      retries: 45
+  redis:
+    image: redis:7.4-alpine
+    ports: ["127.0.0.1:56380:6390"]
+    command: ["redis-server", "--port", "6390", "--databases", "1", "--save", "", "--appendonly", "no", "--maxmemory-policy", "noeviction", "--requirepass", "${BENCH_REDIS_PASSWORD:?Set the benchmark environment file}"]
+    environment:
+      REDISCLI_AUTH: ${BENCH_REDIS_PASSWORD:?Set the benchmark environment file}
+    healthcheck:
+      test: ["CMD", "redis-cli", "-p", "6390", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+volumes:
+  benchmark_pg:

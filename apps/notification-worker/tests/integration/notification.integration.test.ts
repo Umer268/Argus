@@ -31,10 +31,11 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createIntegrationContext } from "../../../api/tests/integration/setup.js";
 import { createNotificationIdempotencyKey, type EmailProvider } from "@argus/email";
+import { withIncidentEmailBudget } from "../../src/incident-email-budget.js";
 import { createNotificationProcessor } from "../../src/notification.processor.js";
 import { createNotificationService, type NotificationServiceOptions } from "../../src/notification.service.js";
 
-const { db, redisUrl, schema, logger } = createIntegrationContext();
+const { db, redis, redisUrl, schema, logger } = createIntegrationContext();
 const recipient = "test-notification@example.test";
 const sender = "Argus <argus@example.test>";
 const accepted = { kind: "accepted", providerMessageId: "mock-provider-id" } as const;
@@ -98,6 +99,34 @@ test.each(["unverified", "changed"])("suppresses an allowlisted recipient whose 
   expect(await deliver()).toEqual({ status: "SUPPRESSED" });
   expect(await read()).toMatchObject({ status: "SUPPRESSED", attempts: 0, last_error: "recipient_ineligible" });
   expect(send).not.toHaveBeenCalled();
+});
+
+test("production keeps intended verified recipients and never redirects an ineligible notification", async () => {
+  const other = await fixture("RESOLVED", "second-verified@example.test");
+  const unverified = await fixture("OPENED", "unverified@example.test");
+  await db.query("UPDATE users SET email_verified_at = NULL WHERE email = $1", [unverified.recipient]);
+  const production = { delivery: { mode: "production", sender, provider: { sendEmail: send } } } as const;
+  expect(await deliver(production)).toEqual({ status: "SENT" });
+  expect(await deliver(production, other)).toEqual({ status: "SENT" });
+  expect(await deliver(production, unverified)).toEqual({ status: "SUPPRESSED" });
+  expect(send.mock.calls.map(([message]) => message.recipient)).toEqual([notification.recipient, other.recipient]);
+});
+
+test("shares the notification budget across concurrent senders and finalizes quota exhaustion", async () => {
+  const other = await fixture("RESOLVED", "second-budget@example.test");
+  const budgetKey = "incident-budget-fixture";
+  const production = () => ({
+    delivery: {
+      mode: "production", sender,
+      provider: withIncidentEmailBudget({ sendEmail: send }, async () => redis, { daily: 1, monthly: 2 }, budgetKey),
+    },
+  } as const);
+  const results = await Promise.all([deliver(production()), deliver(production(), other)]);
+  expect(results.map(({ status }) => status).sort()).toEqual(["FAILED", "SENT"]);
+  expect(await read(results[0].status === "FAILED" ? notification : other)).toMatchObject({
+    last_error: "incident_budget_exhausted", attempts: 1, next_attempt_at: null,
+  });
+  expect(send).toHaveBeenCalledTimes(1);
 });
 
 function prepared(row = notification) {

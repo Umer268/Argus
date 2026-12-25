@@ -63,6 +63,22 @@ test("uses a single provider and returns the message ID from a successful SDK re
   });
 });
 
+test("production sends to multiple intended recipients and rejects malformed recipient input before sending", async () => {
+  vi.stubEnv("EMAIL_DELIVERY_MODE", "production");
+  vi.stubEnv("RESEND_TEST_RECIPIENT", undefined);
+  const provider = await getProvider();
+  const recipients = ["first@example.test", "second@example.test"];
+  for (const recipient of recipients) {
+    fetchMock.mockResolvedValueOnce(Response.json({ id: "production-message" }));
+    const idempotencyKey = createNotificationIdempotencyKey(crypto.randomUUID());
+    expect(await provider.sendEmail({ ...email, idempotencyKey, recipient }, new Date())).toMatchObject({ kind: "accepted" });
+  }
+  expect(await provider.sendEmail({ ...email, recipient: recipients.join(",") }, new Date())).toEqual({
+    kind: "permanent_failure", code: "validation_error",
+  });
+  expect(fetchMock.mock.calls.map(([, options]) => JSON.parse(String(options?.body)).to)).toEqual(recipients);
+});
+
 test("sends verification emails with an idempotency key separate from incident alerts", async () => {
   const key = createEmailVerificationIdempotencyKey(notificationId);
   fetchMock.mockResolvedValueOnce(Response.json({ id: "verification-message-id" }));

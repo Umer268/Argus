@@ -15,6 +15,7 @@ if (process.env.NODE_ENV === undefined || process.env.NODE_ENV === "development"
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  DB_POOL_MAX: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(100)).default(5),
   DATABASE_URL: z.string().trim().refine((value) => {
     if (!/^postgres(?:ql)?:\/\//.test(value) || !URL.canParse(value)) return false;
     const url = new URL(value);
@@ -28,7 +29,7 @@ const envSchema = z.object({
   SCHEDULER_BATCH_SIZE: z.string()
     .regex(/^\d+$/, "Expected a decimal batch size")
     .transform(Number)
-    .pipe(z.number().int().positive())
+    .pipe(z.number().int().min(1).max(1_000))
     .default(100),
 });
 

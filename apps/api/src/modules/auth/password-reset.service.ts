@@ -3,7 +3,7 @@ import {
   type UserCredentials,
 } from "@argus/database";
 import {
-  createEmailVerificationIdempotencyKey, getEmailProvider, type EmailProvider, type RenderedEmail,
+  allowsEmailRecipient, createEmailVerificationIdempotencyKey, getEmailProvider, type EmailProvider, type RenderedEmail,
 } from "@argus/email";
 import { hashPassword } from "./auth.password.js";
 import type { ResetPasswordInput } from "./auth.schemas.js";
@@ -37,10 +37,6 @@ export function createPasswordResetService({ db, redis, settings, provider }: Op
   const challenges = createEmailVerificationRepository(redis, settings);
   const transport = provider ?? getEmailProvider(emailConfig);
 
-  function allowsDelivery(email: string) {
-    return emailConfig.EMAIL_DELIVERY_MODE === "test" && email === emailConfig.RESEND_TEST_RECIPIENT;
-  }
-
   function digest(email: string, challengeId: string, otp: string, account: UserCredentials | null) {
     return digestEmailVerificationCode(secret, {
       email, challengeId, otp, purpose: passwordResetPurpose,
@@ -49,7 +45,7 @@ export function createPasswordResetService({ db, redis, settings, provider }: Op
   }
 
   async function send(recipient: string, messageId: string, message: RenderedEmail): Promise<void> {
-    if (emailConfig.EMAIL_DELIVERY_MODE !== "test" || !allowsDelivery(recipient)) return;
+    if (emailConfig.EMAIL_DELIVERY_MODE === "disabled" || !allowsEmailRecipient(emailConfig, recipient)) return;
     try {
       await transport.sendEmail({
         ...message, sender: emailConfig.EMAIL_FROM, recipient,
@@ -61,7 +57,7 @@ export function createPasswordResetService({ db, redis, settings, provider }: Op
   }
 
   async function prepareAndSend(email: string, challengeId: string, otp: string): Promise<void> {
-    if (!allowsDelivery(email)) return;
+    if (!allowsEmailRecipient(emailConfig, email)) return;
     try {
       const credentials = await findUserCredentialsByEmail(db, email);
       if (!canResetPassword(credentials)) return;

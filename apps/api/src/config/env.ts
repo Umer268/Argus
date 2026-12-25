@@ -1,6 +1,8 @@
+import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 import { parseEmailConfig } from "@argus/email";
 import dotenv from "dotenv";
+import ipaddr from "ipaddr.js";
 import { z } from "zod";
 import type { EmailVerificationSettings } from "../modules/auth/email-verification/email-verification.service.js";
 
@@ -16,6 +18,16 @@ if (process.env.NODE_ENV === undefined || process.env.NODE_ENV === "development"
   }
 }
 
+function isTrustedProxy(value: string): boolean {
+  if (ipaddr.isValid(value)) return true;
+  try {
+    const [, prefixLength] = ipaddr.parseCIDR(value);
+    return prefixLength > 0;
+  } catch {
+    return false;
+  }
+}
+
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
   PORT: z.string()
@@ -23,6 +35,11 @@ const envSchema = z.object({
     .transform(Number)
     .pipe(z.number().int().min(1).max(65_535))
     .default(3000),
+  API_HOST: z.string().trim().refine((value) => isIP(value) !== 0, "Expected an IP address.").optional(),
+  TRUST_PROXY_CIDRS: z.string().transform((value) => value.trim() ? value.split(",").map((entry) => entry.trim()) : [])
+    .refine((value) => value.every(isTrustedProxy), "Expected a comma-separated list of proxy IP addresses or CIDRs.")
+    .default([]),
+  MONITORS_PER_USER_LIMIT: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(1_000)).default(20),
   DATABASE_URL: z.string().trim().refine((value) => {
     if (!/^postgres(?:ql)?:\/\//.test(value) || !URL.canParse(value)) {
       return false;
@@ -33,10 +50,10 @@ const envSchema = z.object({
   DB_POOL_MAX: z.string()
     .regex(/^\d+$/, "Expected a decimal connection count")
     .transform(Number)
-    .pipe(z.number().int().positive())
+    .pipe(z.number().int().min(1).max(100))
     .default(5),
   REDIS_URL: z.string().trim().pipe(z.url({ protocol: /^rediss?$/, hostname: /.+/ }))
-    .default("redis://127.0.0.1:6379"),
+    .optional(),
   FRONTEND_ORIGIN: z.string().trim().pipe(z.url({ protocol: /^https?$/ }))
     .transform((value) => new URL(value))
     .refine((url) => (
@@ -75,6 +92,10 @@ const envSchema = z.object({
   EMAIL_OTP_GLOBAL_DAILY_LIMIT: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().positive()).default(30),
 }).refine(({ EMAIL_OTP_SECRET, JWT_SECRET }) => !EMAIL_OTP_SECRET || !EMAIL_OTP_SECRET.equals(Buffer.from(JWT_SECRET, "base64url")), {
   path: ["EMAIL_OTP_SECRET"], message: "Must be generated independently of JWT_SECRET.",
+}).refine(({ NODE_ENV, REDIS_URL }) => NODE_ENV !== "production" || Boolean(REDIS_URL), {
+  path: ["REDIS_URL"], message: "Required in production.",
+}).refine(({ NODE_ENV, FRONTEND_ORIGIN }) => NODE_ENV !== "production" || FRONTEND_ORIGIN?.startsWith("https://"), {
+  path: ["FRONTEND_ORIGIN"], message: "An HTTPS origin is required in production.",
 });
 
 const result = envSchema.safeParse(process.env);
@@ -83,12 +104,22 @@ if (!result.success) {
   throw new Error(`Invalid API environment.\n${issues.join("\n")}`);
 }
 
-export const env = result.data;
+export const env = {
+  ...result.data,
+  API_HOST: result.data.API_HOST ?? (result.data.NODE_ENV === "production" ? "127.0.0.1" : "::"),
+  REDIS_URL: result.data.REDIS_URL ?? "redis://127.0.0.1:6379",
+};
+
+const email = parseEmailConfig(process.env);
+export const emailProviderTimeoutMs = email.EMAIL_PROVIDER_TIMEOUT_MS;
+if (email.EMAIL_DELIVERY_MODE !== "disabled" && !env.EMAIL_OTP_SECRET) {
+  throw new Error("EMAIL_OTP_SECRET is required when email delivery is enabled.");
+}
 
 export function loadEmailVerificationSettings(): EmailVerificationSettings {
   if (!env.EMAIL_OTP_SECRET) throw new Error("EMAIL_OTP_SECRET is required for email verification.");
   return {
-    email: parseEmailConfig(process.env),
+    email,
     secret: env.EMAIL_OTP_SECRET,
     ttlSeconds: env.EMAIL_OTP_TTL_SECONDS,
     maxAttempts: env.EMAIL_OTP_MAX_ATTEMPTS,

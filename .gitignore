@@ -7,3 +7,6 @@ dist/
 !apps/api/.env.test.example
 *.log
 coverage/
+/benchmarks/.local/
+/benchmarks/results/
+!/benchmarks/.env.benchmark.example

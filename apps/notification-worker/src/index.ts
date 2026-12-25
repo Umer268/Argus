@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import { createDatabasePool, finalizeExhaustedNotifications } from "@argus/database";
 import { getEmailProvider } from "@argus/email";
 import { createLogger } from "@argus/logger";
-import { createNotificationWorker, createWorkerRedisConnection, outboxJobIdSchema } from "@argus/queue";
-import { loadNotificationWorkerConfig, type NotificationWorkerConfig } from "./config/env.js";
+import {
+  connectProducerRedis, createNotificationWorker, createProducerRedisConnection, createWorkerRedisConnection, outboxJobIdSchema,
+} from "@argus/queue";
+import { incidentBudgetOverheadMs, loadNotificationWorkerConfig, type NotificationWorkerConfig } from "./config/env.js";
+import { withIncidentEmailBudget } from "./incident-email-budget.js";
 import { createNotificationProcessor } from "./notification.processor.js";
 import { createNotificationService } from "./notification.service.js";
 
@@ -11,19 +14,38 @@ const logger = createLogger("notification-worker");
 const finalizationIntervalMs = 30_000;
 const finalizationBatchSize = 100;
 
-function startWorker(config: Extract<NotificationWorkerConfig, { EMAIL_DELIVERY_MODE: "test" }>) {
+function startWorker(config: Exclude<NotificationWorkerConfig, { EMAIL_DELIVERY_MODE: "disabled" }>) {
   const provider = getEmailProvider(config);
+  const budget = config.EMAIL_DELIVERY_MODE === "production" ? createProducerRedisConnection(config.REDIS_URL, 1_000) : undefined;
+  let connecting: Promise<void> | undefined;
+  budget?.on("error", () => logger.warn("Incident email budget Redis connection failed"));
+  const delivery = config.EMAIL_DELIVERY_MODE === "test"
+    ? { mode: "test" as const, recipient: config.RESEND_TEST_RECIPIENT, sender: config.EMAIL_FROM, provider }
+    : {
+      mode: "production" as const, sender: config.EMAIL_FROM,
+      provider: withIncidentEmailBudget(provider, async () => {
+        if (!budget) throw new Error("Incident email budget is unavailable");
+        if (!budget.isReady) {
+          connecting ??= connectProducerRedis(budget).finally(() => { connecting = undefined; });
+          await connecting;
+        }
+        return budget;
+      }, { daily: config.INCIDENT_EMAIL_DAILY_LIMIT, monthly: config.INCIDENT_EMAIL_30_DAY_LIMIT }),
+    };
   const workerId = `notification-worker:${randomUUID()}`;
   logger.defaultMeta = { ...logger.defaultMeta, workerId };
   const db = createDatabasePool(config.DATABASE_URL, {
-    application_name: workerId, statement_timeout: 5_000, query_timeout: 6_000,
+    application_name: workerId, max: config.DB_POOL_MAX, statement_timeout: 5_000, query_timeout: 6_000,
     onError: () => logger.error("Idle notification PostgreSQL connection failed"),
   });
   const connection = createWorkerRedisConnection(config.REDIS_URL, () => logger.warn("Notification Redis connection failed"));
-  const limits = { maxAttempts: config.NOTIFICATION_MAX_ATTEMPTS, providerTimeoutMs: config.EMAIL_PROVIDER_TIMEOUT_MS };
+  const limits = {
+    maxAttempts: config.NOTIFICATION_MAX_ATTEMPTS,
+    providerTimeoutMs: config.EMAIL_PROVIDER_TIMEOUT_MS + (budget ? incidentBudgetOverheadMs : 0),
+  };
   const deliver = createNotificationService({
     db, ...limits, claimDurationMs: config.NOTIFICATION_CLAIM_DURATION_MS, retryBaseMs: config.NOTIFICATION_RETRY_BASE_MS,
-    delivery: { mode: "test", recipient: config.RESEND_TEST_RECIPIENT, sender: config.EMAIL_FROM, provider },
+    delivery,
   });
   const worker = createNotificationWorker(connection, createNotificationProcessor(deliver, logger), {
     name: workerId, concurrency: config.NOTIFICATION_WORKER_CONCURRENCY,
@@ -32,6 +54,10 @@ function startWorker(config: Extract<NotificationWorkerConfig, { EMAIL_DELIVERY_
   });
 
   worker.on("error", () => logger.error("Notification worker error"));
+  worker.on("completed", (job, result) => logger.info("Notification job completed", {
+    jobId: outboxJobIdSchema.safeParse(job.id).data, status: result.status,
+    durationMs: job.finishedOn && job.processedOn ? Math.max(0, job.finishedOn - job.processedOn) : undefined,
+  }));
   worker.on("stalled", (jobId) => logger.warn("Notification job stalled", { jobId: outboxJobIdSchema.safeParse(jobId).data }));
   worker.on("failed", (job) => logger.warn("Notification queue failure may need reconciliation", {
     jobId: outboxJobIdSchema.safeParse(job?.id).data, attemptsMade: job?.attemptsMade,
@@ -61,7 +87,10 @@ function startWorker(config: Extract<NotificationWorkerConfig, { EMAIL_DELIVERY_
     }, limits.providerTimeoutMs + 20_000);
     try {
       const drained = await Promise.allSettled([worker.close(), running, finalization]);
-      const closed = await Promise.allSettled([Promise.resolve().then(() => connection.disconnect()), db.end()]);
+      const closed = await Promise.allSettled([
+        Promise.resolve().then(() => connection.disconnect()), db.end(),
+        Promise.resolve().then(() => { if (budget?.isOpen) budget.destroy(); }),
+      ]);
       if ([...drained, ...closed].some(({ status }) => status === "rejected")) {
         logger.error("Notification worker did not shut down cleanly");
         process.exitCode = 1;
@@ -71,8 +100,8 @@ function startWorker(config: Extract<NotificationWorkerConfig, { EMAIL_DELIVERY_
     }
   }
 
-  process.once("SIGINT", () => void shutdown());
-  process.once("SIGTERM", () => void shutdown());
+  process.on("SIGINT", () => void shutdown());
+  process.on("SIGTERM", () => void shutdown());
   void running.catch(() => {
     logger.error("Notification polling failed");
     process.exitCode = 1;

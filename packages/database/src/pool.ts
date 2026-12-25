@@ -12,8 +12,8 @@ export function createDatabasePool(
     max = 5,
     idleTimeoutMillis = 30_000,
     connectionTimeoutMillis = 5_000,
-    onError = (error) => {
-      console.error("Unexpected error on idle PostgreSQL client", error);
+    onError = () => {
+      console.error("Unexpected error on idle PostgreSQL client.");
     },
     ...options
   }: DatabasePoolOptions = {},

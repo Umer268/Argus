@@ -19,6 +19,7 @@ const positiveInteger = z.string().regex(/^\d+$/, "Expected a positive decimal i
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  DB_POOL_MAX: z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(100)).default(5),
   DATABASE_URL: z.string().trim().refine((value) => {
     if (!/^postgres(?:ql)?:\/\//.test(value) || !URL.canParse(value)) return false;
     const url = new URL(value);
@@ -26,9 +27,9 @@ const envSchema = z.object({
   }, "Expected a PostgreSQL connection URL."),
   REDIS_URL: z.string().trim().pipe(z.url({ protocol: /^rediss?$/, hostname: /.+/ })),
   OUTBOX_POLL_INTERVAL_MS: positiveInteger.default(500),
-  OUTBOX_BATCH_SIZE: positiveInteger.default(10),
+  OUTBOX_BATCH_SIZE: positiveInteger.pipe(z.int().max(1_000)).default(10),
   OUTBOX_LEASE_DURATION_MS: positiveInteger.default(30_000),
-  OUTBOX_MAX_ATTEMPTS: positiveInteger.default(DEFAULT_MAX_ATTEMPTS),
+  OUTBOX_MAX_ATTEMPTS: positiveInteger.pipe(z.int().max(100)).default(DEFAULT_MAX_ATTEMPTS),
   OUTBOX_RETRY_BASE_MS: positiveInteger.default(DEFAULT_RETRY_BASE_MS),
   OUTBOX_RETRY_MAX_MS: positiveInteger.default(DEFAULT_RETRY_MAX_MS),
 }).refine((value) => value.OUTBOX_RETRY_MAX_MS >= value.OUTBOX_RETRY_BASE_MS, {

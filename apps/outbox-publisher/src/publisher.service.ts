@@ -94,6 +94,7 @@ export async function runPublisherIteration(
   logger: PublisherLogger,
   signal?: AbortSignal,
 ): Promise<PublisherIterationResult> {
+  const started = performance.now();
   const result = { claimed: 0, published: 0, recovered: 0, infrastructureFailure: false };
   if (signal?.aborted) return result;
   result.recovered = await failExhaustedEvents(pool, options);
@@ -112,7 +113,8 @@ export async function runPublisherIteration(
     } else if (outcome.value === "published") result.published++;
     else if (outcome.value === "enqueue_failed") result.infrastructureFailure = true;
   }
-  if (result.claimed > 0) logger.info("Outbox batch processed", result);
-  else logger.debug("Outbox batch processed", result);
+  const stats = { ...result, durationMs: Math.round(performance.now() - started) };
+  if (result.claimed > 0) logger.info("Outbox batch processed", stats);
+  else logger.debug("Outbox batch processed", stats);
   return result;
 }

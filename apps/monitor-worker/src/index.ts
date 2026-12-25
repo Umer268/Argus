@@ -11,6 +11,7 @@ const logger = createLogger("monitor-worker");
 logger.defaultMeta = { ...logger.defaultMeta, workerId };
 const db = createDatabasePool(env.DATABASE_URL, {
   application_name: workerId,
+  max: env.DB_POOL_MAX,
   statement_timeout: 5_000,
   query_timeout: 6_000,
   onError: () => logger.error("Idle PostgreSQL connection failed."),
@@ -28,6 +29,7 @@ const worker = createMonitoringWorker(connection, processor, {
 worker.on("error", () => logger.error("Monitoring worker error."));
 worker.on("completed", (job, result) => logger.info("Monitoring job completed", {
   jobId: outboxJobIdSchema.safeParse(job.id).data, status: result.status,
+  durationMs: job.finishedOn && job.processedOn ? Math.max(0, job.finishedOn - job.processedOn) : undefined,
 }));
 worker.on("failed", (job) => logger.warn("Monitoring job failed", {
   jobId: outboxJobIdSchema.safeParse(job?.id).data, attemptsMade: job?.attemptsMade,

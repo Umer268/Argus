@@ -90,7 +90,7 @@ redis.call('HSET', KEYS[1], 'id', ARGV[1], 'digest', digest, 'incorrectAttempts'
 redis.call('EXPIRE', KEYS[1], ARGV[3])
 redis.call('ZADD', KEYS[2], nowMs, ARGV[1])
 redis.call('PEXPIRE', KEYS[2], window)
-if ARGV[2] ~= '' then
+if ARGV[2] ~= '' or ARGV[7] == 'reserve' then
   redis.call('ZADD', KEYS[3], nowMs, ARGV[1])
   redis.call('PEXPIRE', KEYS[3], dailyWindow)
 end
@@ -128,8 +128,9 @@ redis.call('HSET', KEYS[1], 'state', 'validated')
 return 'validated'
 `;
 
-const setPasswordResetDigestScript = `
-if redis.call('PTTL', KEYS[1]) <= 0 or redis.call('HGET', KEYS[1], 'id') ~= ARGV[1] then
+const activateChallengeScript = `
+if redis.call('PTTL', KEYS[1]) <= 0 or redis.call('HGET', KEYS[1], 'id') ~= ARGV[1]
+    or redis.call('HGET', KEYS[1], 'state') ~= 'pending' then
   return 0
 end
 redis.call('HSET', KEYS[1], 'digest', ARGV[2])
@@ -189,11 +190,18 @@ export function createEmailVerificationRepository(redis: EmailVerificationRedis,
   }
 
   return {
-    issue(email: string, challengeId: string, digest: string) {
+    issue(email: string, challengeId: string, digest: string, reserveBudget = false) {
       return issueChallenge(
         [emailVerificationChallengeKey(email), emailVerificationIssuanceKey(email), emailVerificationGlobalIssuanceKey],
-        [challengeId, digest, String(options.ttlSeconds), String(options.resendCooldownSeconds), String(options.globalDailyLimit)],
+        [challengeId, digest, String(options.ttlSeconds), String(options.resendCooldownSeconds),
+          String(options.globalDailyLimit), "", reserveBudget ? "reserve" : ""],
       );
+    },
+    async activateSignupOtp(email: string, challengeId: string, digest: string): Promise<boolean> {
+      const reply = await connection.eval(activateChallengeScript, {
+        keys: [emailVerificationChallengeKey(email)], arguments: [challengeId, digest],
+      });
+      return reply === 1;
     },
     issuePasswordReset(email: string, challengeId: string, digest: string) {
       return issueChallenge(
@@ -203,7 +211,7 @@ export function createEmailVerificationRepository(redis: EmailVerificationRedis,
       );
     },
     async setPasswordResetDigest(email: string, challengeId: string, digest: string): Promise<boolean> {
-      const reply = await connection.eval(setPasswordResetDigestScript, {
+      const reply = await connection.eval(activateChallengeScript, {
         keys: [passwordResetChallengeKey(email)], arguments: [challengeId, digest],
       });
       return reply === 1;

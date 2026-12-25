@@ -81,7 +81,10 @@ export function hasRefreshCookie(response: Response): boolean {
   return Array.isArray(headers) && headers.some((value: string) => value.startsWith(refreshCookieName + "="));
 }
 
-export function createIntegrationContext({ signupOtpRecipient }: { signupOtpRecipient?: string } = {}) {
+export function createIntegrationContext({
+  signupOtpRecipient, productionEmail = false,
+}: { signupOtpRecipient?: string; productionEmail?: boolean } = {}) {
+  const emailEnabled = productionEmail || Boolean(signupOtpRecipient);
   const { databaseUrl, redisUrl } = testConnections();
   const schema = "argus_integration_" + randomBytes(8).toString("hex");
   const prefix = schema + ":";
@@ -153,11 +156,13 @@ export function createIntegrationContext({ signupOtpRecipient }: { signupOtpReci
       FRONTEND_ORIGIN: frontendOrigin,
       GOOGLE_CLIENT_ID: googleClientId,
       JWT_SECRET: signingKey.toString("base64url"),
-      EMAIL_OTP_SECRET: signupOtpRecipient ? randomBytes(32).toString("base64url") : "",
-      EMAIL_DELIVERY_MODE: signupOtpRecipient ? "test" : "disabled",
+      EMAIL_OTP_SECRET: emailEnabled ? randomBytes(32).toString("base64url") : "",
+      EMAIL_DELIVERY_MODE: productionEmail ? "production" : signupOtpRecipient ? "test" : "disabled",
       RESEND_TEST_RECIPIENT: signupOtpRecipient ?? "",
-      RESEND_API_KEY: signupOtpRecipient ? "mock-resend-key" : "",
-      EMAIL_FROM: signupOtpRecipient ? "Argus <alerts@example.test>" : "",
+      RESEND_API_KEY: emailEnabled ? "mock-resend-key" : "",
+      EMAIL_FROM: emailEnabled ? "Argus <alerts@example.test>" : "",
+      TRUST_PROXY_CIDRS: "",
+      MONITORS_PER_USER_LIMIT: "20",
       EMAIL_PROVIDER_TIMEOUT_MS: "10000",
       EMAIL_OTP_TTL_SECONDS: "600",
       EMAIL_OTP_MAX_ATTEMPTS: "5",

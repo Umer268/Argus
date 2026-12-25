@@ -33,6 +33,7 @@ describe("HTTP URL policy", () => {
     "http://localhost", "http://localhost.", "http://sub.localhost", "http://service", "http://service.local",
     "http://metadata.google.internal", "http://device.home.arpa", "http://service.onion", "http://service.test",
     "http://127.0.0.1", "http://[::1]/", "http://[::ffff:8.8.8.8]", "http://[fc00::1]/", "http://169.254.169.254",
+    "http://168.63.129.16", "http://100.100.100.200", "http://[fd00:ec2::254]/",
   ])("rejects local or non-public destinations %j", (url) => {
     expect(validateHttpUrl(url)).toEqual({ reason: "FORBIDDEN_DESTINATION" });
   });

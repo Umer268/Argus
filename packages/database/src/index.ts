@@ -43,6 +43,7 @@ export {
 } from "./repositories/refresh-token.repository.js";
 export {
   createMonitorWithState,
+  MonitorLimitExceededError,
   findMonitorById,
   findMonitorForCheck,
   lockMonitorById,

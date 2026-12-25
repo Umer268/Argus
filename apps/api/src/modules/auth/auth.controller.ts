@@ -38,6 +38,9 @@ export function createAuthController(
     verification: ReturnType<typeof createEmailVerificationService>;
   },
   passwordReset?: ReturnType<typeof createPasswordResetService>,
+  scheduleDelivery: (deliver: () => Promise<void>) => void = (deliver) => {
+    setImmediate(() => void deliver().catch(() => {}));
+  },
 ) {
   const forgotPasswordHandler: RequestHandler<Record<string, string>, unknown, ForgotPasswordInput> =
     async (request, response) => {
@@ -49,7 +52,7 @@ export function createAuthController(
       }
       if (result?.deliver) {
         const deliver = result.deliver;
-        response.once("finish", () => setImmediate(() => void deliver()));
+        response.once("finish", () => scheduleDelivery(deliver));
       }
       response.status(202).json({
         challengeId: result?.challengeId ?? generateEmailVerificationChallengeId(),
@@ -65,7 +68,7 @@ export function createAuthController(
         response.status(400).json({ error: "invalid_password_reset" });
         return;
       }
-      response.once("finish", () => setImmediate(() => void result.deliver()));
+      response.once("finish", () => scheduleDelivery(result.deliver));
       response.status(204).end();
     };
 
@@ -86,6 +89,10 @@ export function createAuthController(
         response.set("Retry-After", String(result.retryAfterSeconds));
         response.status(429).json({ error: "rate_limit_exceeded" });
       } else if ("challengeId" in result) {
+        if (result.deliver) {
+          const deliver = result.deliver;
+          response.once("finish", () => scheduleDelivery(deliver));
+        }
         response.status(202).json({
           challengeId: result.challengeId,
           expiresInSeconds: signupOtp.ttlSeconds,

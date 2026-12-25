@@ -29,7 +29,7 @@ const historyFailureCodes = [
   "rate_limit_exceeded", "concurrent_idempotent_requests", "temporary_provider_failure",
   "delivery_disabled", "test_recipient_mismatch", "sender_mismatch", "authentication_error",
   "validation_error", "invalid_idempotency_key", "provider_rejected", "daily_quota_exceeded",
-  "monthly_quota_exceeded", "network_error", "request_timeout", "invalid_provider_response",
+  "monthly_quota_exceeded", "incident_budget_exhausted", "network_error", "request_timeout", "invalid_provider_response",
   "invalid_idempotent_request", "idempotency_window_expired", "recipient_ineligible", "delivery_attempts_exhausted",
 ] as const;
 

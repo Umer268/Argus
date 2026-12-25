@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { findMonitorState, type Monitor } from "@argus/database";
+import { createMonitorWithState, findMonitorState, type Monitor } from "@argus/database";
 import supertest from "supertest";
 import { expect, test } from "vitest";
 import type { CreateMonitorBody } from "../../src/modules/monitor/monitor.schemas.js";
@@ -98,6 +98,30 @@ test("rejects invalid, repeated and unexpected pagination parameters", async () 
       .expect(400);
     expect(body.error).toBe("invalid_request_query");
   }
+});
+
+test("enforces the per-owner limit across concurrent creates and counts paused monitors", async () => {
+  const { user, authorization } = await signUp();
+  for (let index = 0; index < 19; index++) {
+    await createMonitorWithState(api.db, user.id, { ...monitorInput, is_active: false });
+  }
+  const results = await Promise.all(Array.from({ length: 4 }, () =>
+    supertest(api.app).post(monitorsPath).set("Authorization", authorization).send(monitorInput),
+  ));
+  expect(results.map(({ status }) => status).sort()).toEqual([201, 409, 409, 409]);
+  for (const result of results.filter(({ status }) => status === 409)) {
+    expect(result.body).toEqual({ error: "monitor_limit_reached", limit: 20 });
+  }
+  const { rows: [count] } = await api.db.query<{ total: number }>(
+    "SELECT count(*)::int AS total FROM monitors WHERE user_id = $1 AND deleted_at IS NULL", [user.id],
+  );
+  expect(count.total).toBe(20);
+
+  const other = await signUp("other-monitor-owner@example.test");
+  await createMonitor(other.authorization);
+  const created = results.find(({ status }) => status === 201)!;
+  await supertest(api.app).delete(monitorsPath + "/" + created.body.id).set("Authorization", authorization).expect(204);
+  await createMonitor(authorization);
 });
 
 test("creates an owned monitor and exactly one initial state with defaults and ISO timestamps", async () => {

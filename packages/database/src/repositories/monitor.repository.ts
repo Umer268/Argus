@@ -47,12 +47,29 @@ function toMonitorWithState(row: MonitorWithStateRow): MonitorWithState {
   };
 }
 
+export class MonitorLimitExceededError extends Error {
+  constructor(readonly limit: number) {
+    super("Monitor limit exceeded.");
+    this.name = "MonitorLimitExceededError";
+  }
+}
+
 export async function createMonitorWithState(
   pool: Pool,
   userId: string,
   input: CreateMonitorInput,
+  limit?: number,
 ): Promise<Monitor & { state: MonitorState }> {
   return withTransaction(pool, async (client) => {
+    if (limit !== undefined) {
+      // Lock in a separate statement so a waiting create sees the preceding committed monitor under READ COMMITTED.
+      await client.query("SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE", [userId]);
+      const { rowCount } = await client.query(
+        "SELECT 1 FROM monitors WHERE user_id = $1 AND deleted_at IS NULL LIMIT 1 OFFSET $2",
+        [userId, limit - 1],
+      );
+      if (rowCount) throw new MonitorLimitExceededError(limit);
+    }
     const { rows: [monitor] } = await client.query<Monitor>(
       `INSERT INTO monitors AS m (
         user_id, name, url, method, interval_seconds, timeout_ms, expected_status,

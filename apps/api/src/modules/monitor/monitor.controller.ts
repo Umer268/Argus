@@ -68,10 +68,10 @@ function withAuthenticatedUser<Body = unknown, Locals extends Record<string, unk
   };
 }
 
-export function createMonitorController(db: Parameters<typeof createMonitor>[0]) {
+export function createMonitorController(db: Parameters<typeof createMonitor>[0], limit: number) {
   return {
     createMonitor: withAuthenticatedUser<CreateMonitorBody>(async (userId, request, response) => {
-      const monitor = await createMonitor(db, userId, request.body);
+      const monitor = await createMonitor(db, userId, request.body, limit);
       response.status(201).json(serializeMonitor(monitor));
     }),
     getMonitors: withAuthenticatedUser<unknown, MonitorQueryLocals>(async (userId, _request, response) => {

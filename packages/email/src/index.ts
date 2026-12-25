@@ -1,4 +1,4 @@
-export { parseEmailConfig, type EmailConfig } from "./email.config.js";
+export { allowsEmailRecipient, parseEmailConfig, type EmailConfig, type EnabledEmailConfig } from "./email.config.js";
 export { createEmailVerificationIdempotencyKey, createNotificationIdempotencyKey, type EmailProvider } from "./email.provider.js";
 export type { EmailFailure, RenderedEmail, SendEmailInput, SendEmailResult } from "./email.types.js";
 export { getEmailProvider } from "./resend.provider.js";

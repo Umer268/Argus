@@ -39,7 +39,11 @@ test("accepts test mode only with explicit sender, recipient and API key", () =>
   for (const key of ["RESEND_API_KEY", "EMAIL_FROM", "RESEND_TEST_RECIPIENT"]) {
     expect(() => parseEmailConfig({ ...testConfig, [key]: undefined })).toThrow(key);
   }
-  expect(() => parseEmailConfig({ ...testConfig, EMAIL_DELIVERY_MODE: "production" })).toThrow("EMAIL_DELIVERY_MODE");
+  const production = parseEmailConfig({ ...testConfig, EMAIL_DELIVERY_MODE: "production", RESEND_TEST_RECIPIENT: undefined });
+  expect(production).toMatchObject({ EMAIL_DELIVERY_MODE: "production", EMAIL_FROM: testConfig.EMAIL_FROM });
+  expect(production).not.toHaveProperty("RESEND_TEST_RECIPIENT");
+  expect(() => parseEmailConfig({ ...testConfig, EMAIL_DELIVERY_MODE: "production", EMAIL_FROM: "Argus <Onboarding@RESEND.DEV>" }))
+    .toThrow("EMAIL_FROM");
 });
 
 test("rejects unbounded timeouts, multiple mailboxes, and header controls without exposing values", () => {

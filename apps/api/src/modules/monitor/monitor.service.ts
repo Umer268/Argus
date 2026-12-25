@@ -41,8 +41,9 @@ export function createMonitor(
   pool: DatabasePool,
   userId: string,
   input: CreateMonitorBody,
+  limit = 20,
 ): Promise<Monitor & { state: MonitorState }> {
-  return createMonitorWithState(pool, userId, input);
+  return createMonitorWithState(pool, userId, input, limit);
 }
 
 export async function getMonitor(

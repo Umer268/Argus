@@ -1,0 +1,73 @@
+# Argus performance benchmarks
+
+The suite uses the existing Express API and the production scheduler, publisher, monitoring processor, BullMQ queues, and PostgreSQL schema. The monitor processor replaces only outbound HTTP execution with a timed synthetic result. The suite runs with mail disabled. k6 connects to a run-specific loopback listener and verifies a nonce before submitting load. The dashboard is the incident-history HTTP surface in this checkout.
+
+## Set up the isolated services
+
+Use Node 22+, pnpm, Docker Compose, and a local k6 executable. See [Grafana's k6 installation guide](https://grafana.com/docs/k6/latest/set-up/install-k6/). Put k6 on PATH, pass `--k6 <absolute executable>`, or place it below the ignored `benchmarks/.local/bin` directory. The runner disables k6 usage reporting and never runs a cloud workload.
+
+Run these commands from the repository root in Windows PowerShell.
+
+```powershell
+if (!(Test-Path benchmarks/.env.benchmark)) { Copy-Item benchmarks/.env.benchmark.example benchmarks/.env.benchmark }
+docker compose --env-file benchmarks/.env.benchmark -f benchmarks/compose.yml up -d --wait
+pnpm.cmd -r run build
+node --env-file=benchmarks/.env.benchmark benchmarks/run.mjs http --rate 10 --mix read --seconds 30 --warmup 5 --docker-stats
+```
+
+Run these commands from the repository root on Linux.
+
+```bash
+test -f benchmarks/.env.benchmark || cp benchmarks/.env.benchmark.example benchmarks/.env.benchmark
+docker compose --env-file benchmarks/.env.benchmark -f benchmarks/compose.yml up -d --wait
+pnpm -r run build
+node --env-file=benchmarks/.env.benchmark benchmarks/run.mjs http --rate 10 --mix read --seconds 30 --warmup 5 --docker-stats
+```
+
+The sample passwords are disposable local credentials. The harness constructs its own loopback connections and validates the dedicated PostgreSQL database, instance marker, and Redis server identity before seeding or cleanup. The ports are separate from development and integration testing. Runs take a database advisory lock and own a uniquely named schema and Redis prefix. Never point the benchmark ports at another service. Keep mail disabled and use the dedicated Compose project.
+
+## Run a campaign
+
+Every run seeds a fresh schema. HTTP defaults to 100 monitors distributed across ten read users and 24 hours of history at one-minute intervals. The write-heavy mix alternates create and update, using paused monitors and 19 reserved create slots per writer so no owner exceeds the current 20-monitor limit. The mixed workload performs six reads and two writes per eight arrivals. Dashboard responses include recent incidents. k6 sends one request per iteration and excludes warm-up from the steady measurements.
+
+```text
+node --env-file=benchmarks/.env.benchmark benchmarks/run.mjs http --rate 25 --mix write --seconds 30
+node --env-file=benchmarks/.env.benchmark benchmarks/run.mjs http --rate 50 --mix mixed --seconds 30 --allow-high-load
+node --env-file=benchmarks/.env.benchmark benchmarks/run.mjs pipeline --monitors 100 --concurrency 5 --seconds 65 --docker-stats
+node --env-file=benchmarks/.env.benchmark benchmarks/run.mjs pipeline --monitors 500 --concurrency 20 --pattern burst --seconds 20
+node --env-file=benchmarks/.env.benchmark benchmarks/run.mjs combined --rate 10 --mix read --monitors 100 --seconds 600 --warmup 10 --docker-stats
+```
+
+HTTP rates are 10, 25, 50, 100, and 200 requests/s. Pipeline sizes are 100, 500, 1,000, 5,000, and 10,000 monitors. Compare worker concurrency values of 5, 10, 20, 50, and 100 at a fixed load and response profile. Rates of 50 and above, counts of 1,000 and above, concurrency of 50 and above, multiple worker instances, and historical fixtures above 1.5 million rows require `--allow-high-load`. Start with the smallest values and advance only when the previous report shows stable backlog, successful drainage, and resource headroom. Use at least 60 seconds of steady observation to measure a whole interval and use `--pattern burst` separately for synchronized arrivals. A burst defaults to zero warm-up so its first cohort is measured.
+
+Use these flags to tune workload and safety limits.
+
+| Flag | Default and effect |
+|---|---|
+| `--seconds`, `--warmup`, `--drain` | 65 seconds steady, 10 seconds warm-up, and up to 45 seconds to drain |
+| `--synthetic-ms`, `--failure-percent` | 75 ms center with bounded deterministic variation, and 3% synthetic HTTP failures |
+| `--workers`, `--pool-max` | One BullMQ worker instance, and five connections per service pool |
+| `--scheduler-batch`, `--scheduler-poll-ms` | 100 per scheduler transaction and one second between ticks |
+| `--outbox-batch`, `--outbox-poll-ms` | 10 per publisher claim, and 500 ms idle polling |
+| `--history-hours` | 24 hours of one-minute history in HTTP/combined runs |
+| `--api-p95-ms`, `--max-error-percent`, `--max-dropped` | Under 500 ms P95, under 1% unexpected errors, zero steady drops |
+| `--max-start-p95-ms`, `--max-backlog` | Under 5,000 ms steady monitoring start delay. Stop intake when a sample exceeds 5,000 due/waiting/delayed/unpublished checks |
+| `--sample-ms`, `--docker-stats` | Five seconds between observations by default. Optionally record PostgreSQL and Redis container CPU/RAM, which adds time to each observation |
+
+The runner exits with status 2 when a target is missed or a measured run stops early, and writes a report when measurements are available. It stops when sampled host available RAM drops below 512 MiB. Compare runs with matching history and workload mix. Keep the host awake during long runs. The report flags sample gaps greater than 30 seconds and records unaccounted arrivals separately from k6 drops. A rate-limited request is separate from unexpected errors and from successful throughput. Pipeline expected slots come from the original schedule. Wall-clock completion rates and scheduled cohorts including drain are reported separately. The drain finishes emitted work, while monitors becoming due after scheduling stops stay parked. Scheduler delay starts at the due slot and ends at outbox creation. Queue wait ends when the processor takes the BullMQ job. End-to-end persistence is measured at the worker's post-commit return, as the check schema has no separate commit timestamp. Locally simulated endpoint failures remain valid check results.
+
+## Results and cleanup
+
+The ignored `benchmarks/results/<run-id>` directory contains a Markdown summary, JSON metrics, NDJSON samples and k6 events, and captured PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` plans. PostgreSQL counters are deltas from the dedicated database. Results include host and harness CPU/RSS, pool connection waits, a database probe, Redis memory, queue depth, database size, and, when enabled, Docker CPU/RAM. Harness CPU/RAM combine API, publisher, scheduler, and worker instances in one Node process. k6 and Docker are separate processes on the same host. Export the report and raw metrics if you want to archive a run outside the repository.
+
+Generate a comparison for selected runs with this command.
+
+```text
+node benchmarks/compare.mjs <run-id> <run-id>
+```
+
+Completed runs clean up their own rows and keys by default. To inspect data, use `--keep-data` or run `seed --monitors 500 --history-hours 24`, which leaves a named fixture without running a load generator. Remove retained or interrupted fixtures with `node --env-file=benchmarks/.env.benchmark benchmarks/run.mjs cleanup <run-id>`. That command checks the same instance guards and ownership marker before dropping only that schema and deleting only keys with the matching prefix. Tokens use an ephemeral signing key and the k6 fixture file is removed after each run. All temporary credentials, tooling, and generated results are ignored by Git.
+
+Stop the benchmark services with `docker compose --env-file benchmarks/.env.benchmark -f benchmarks/compose.yml down`. The dedicated PostgreSQL volume persists between starts. Results are local synthetic measurements and are unsuitable as production SLA commitments.
+
+See Grafana's [constant arrival rate](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/constant-arrival-rate/) and [dropped iterations](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/dropped-iterations/) documentation for interpreting load-generator limits.

@@ -18,9 +18,7 @@ import { renderIncidentOpenedEmail, renderIncidentResolvedEmail } from "./email/
 
 type Database = Parameters<typeof findNotificationById>[0];
 
-export type NotificationDelivery = { mode: "disabled" } | {
-  mode: "test";
-  recipient: string;
+export type NotificationDelivery = { mode: "disabled" } | ({ mode: "test"; recipient: string } | { mode: "production" }) & {
   sender: string;
   provider: EmailProvider;
 };
@@ -86,7 +84,8 @@ export function createNotificationService(
     if (notification.incident_id !== incidentId || notification.event_type !== eventType) return { status: "mismatched" };
     if (notification.status !== "PENDING") return { status: "terminal" };
 
-    if (notification.recipient !== delivery.recipient || !await hasVerifiedNotificationRecipient(db, notificationId)) {
+    if ((delivery.mode === "test" && notification.recipient !== delivery.recipient) ||
+        !await hasVerifiedNotificationRecipient(db, notificationId)) {
       const status = await suppressNotification(db, notificationId);
       return status ? { status } : refreshPending(notificationId);
     }

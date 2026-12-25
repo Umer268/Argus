@@ -17,6 +17,9 @@ import { runPublisherIteration, type PublisherOptions } from "./publisher.servic
 const logger = createLogger("outbox-publisher");
 const pool = createDatabasePool(env.DATABASE_URL, {
   application_name: "argus-outbox-publisher",
+  max: env.DB_POOL_MAX,
+  statement_timeout: 10_000,
+  query_timeout: 11_000,
   onError: () => logger.error("Idle PostgreSQL connection failed."),
 });
 const redis = createProducerRedisConnection(env.REDIS_URL);
@@ -58,6 +61,11 @@ function requestShutdown(receivedSignal: NodeJS.Signals) {
   if (signal.aborted) return;
   logger.info("Shutting down outbox publisher", { signal: receivedSignal });
   shutdown.abort();
+  const deadline = setTimeout(() => {
+    logger.error("Shutdown deadline exceeded", { errorCategory: "shutdown_timeout" });
+    process.exit(1);
+  }, 30_000);
+  deadline.unref();
 }
 
 process.on("SIGINT", requestShutdown);

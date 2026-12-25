@@ -20,10 +20,12 @@ const authCors = cors({
   credentials: true,
   methods: ["GET", "POST"],
   allowedHeaders: ["Content-Type", "Authorization"],
+  exposedHeaders: ["Retry-After", "X-Request-ID"],
 });
 
 const requireFrontendOrigin: RequestHandler = (request, response, next) => {
-  if (!env.FRONTEND_ORIGIN || request.get("Origin") !== env.FRONTEND_ORIGIN) {
+  const origin = request.headersDistinct.origin;
+  if (!env.FRONTEND_ORIGIN || origin?.length !== 1 || origin[0] !== env.FRONTEND_ORIGIN) {
     response.status(403).json({ error: "origin_not_allowed" });
     return;
   }
@@ -42,6 +44,7 @@ const requireJson: RequestHandler = (request, response, next) => {
 export function createAuthRoutes(
   db: Parameters<typeof createAuthController>[0],
   redis: GoogleChallengeRedis & RateLimitRedis & EmailVerificationRedis,
+  scheduleDelivery?: (deliver: () => Promise<void>) => void,
 ) {
   const router = Router();
   const requireAuth = createRequireAuth(db);
@@ -49,7 +52,7 @@ export function createAuthRoutes(
   const controller = createAuthController(db, redis, settings && {
     ttlSeconds: settings.ttlSeconds, resendCooldownSeconds: settings.resendCooldownSeconds,
     verification: createEmailVerificationService({ db, redis, settings }),
-  }, settings && createPasswordResetService({ db, redis, settings }));
+  }, settings && createPasswordResetService({ db, redis, settings }), scheduleDelivery);
   const rateLimit = createAuthRateLimiters(redis, {
     maxRequests: env.EMAIL_OTP_IP_MAX_REQUESTS, windowMs: env.EMAIL_OTP_IP_WINDOW_SECONDS * 1_000,
   });

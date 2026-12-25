@@ -41,6 +41,7 @@ type VerificationResult = ({ status: "verified" } & SignupChallenge)
 type SignupOtpRequestResult = {
   status: "sent" | "accepted" | "delivery_uncertain" | "delivery_failed" | "superseded";
   challengeId: string;
+  deliver?: () => Promise<void>;
 } | { status: "cooldown" | "rate_limited" | "verification_in_progress"; retryAfterSeconds: number }
   | { status: "invalid_email" | "delivery_disabled" };
 
@@ -61,8 +62,27 @@ export function createEmailVerificationService({ db, redis, settings, provider }
     const email = parsed.data;
     if (emailConfig.EMAIL_DELIVERY_MODE === "disabled") return { status: "delivery_disabled" };
 
-    const deliver = email === emailConfig.RESEND_TEST_RECIPIENT && !await findUserByEmail(db, email);
     const challengeId = generateEmailVerificationChallengeId();
+
+    if (emailConfig.EMAIL_DELIVERY_MODE === "production") {
+      // Reserve identically for all addresses. Account lookup and delivery run after the response.
+      const issued = await challenges.issue(email, challengeId, "", true);
+      if (issued.status !== "issued") return issued;
+      return {
+        status: "accepted",
+        challengeId,
+        deliver: async () => {
+          if (await findUserByEmail(db, email)) return;
+          const otp = generateEmailVerificationCode();
+          const digest = digestEmailVerificationCode(secret, { challengeId, email, otp, purpose: signupVerificationPurpose });
+          if (await challenges.activateSignupOtp(email, challengeId, digest)) {
+            await sendOtp(email, challengeId, otp, emailConfig.EMAIL_FROM);
+          }
+        },
+      };
+    }
+
+    const deliver = email === emailConfig.RESEND_TEST_RECIPIENT && !await findUserByEmail(db, email);
     const otp = deliver ? generateEmailVerificationCode() : null;
     // Requests we cannot deliver follow the same email limits using an unverifiable challenge ID.
     const digest = otp === null ? "" : digestEmailVerificationCode(secret, {
@@ -71,11 +91,14 @@ export function createEmailVerificationService({ db, redis, settings, provider }
     const issued = await challenges.issue(email, challengeId, digest);
     if (issued.status !== "issued") return issued;
     if (otp === null) return { status: "accepted", challengeId };
+    return sendOtp(email, challengeId, otp, emailConfig.EMAIL_FROM);
+  }
 
+  async function sendOtp(email: string, challengeId: string, otp: string, sender: string): Promise<SignupOtpRequestResult> {
     let delivery: SendEmailResult;
     try {
       delivery = await transport.sendEmail({
-        ...renderEmailVerification(otp, ttlSeconds), sender: emailConfig.EMAIL_FROM, recipient: email,
+        ...renderEmailVerification(otp, ttlSeconds), sender, recipient: email,
         idempotencyKey: createEmailVerificationIdempotencyKey(challengeId),
       }, new Date());
     } catch {

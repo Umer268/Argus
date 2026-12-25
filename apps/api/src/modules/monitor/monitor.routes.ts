@@ -1,4 +1,5 @@
 import { json, Router, type Request } from "express";
+import { env } from "../../config/env.js";
 import { z } from "zod";
 import { createRequireAuth } from "../../middleware/auth.middleware.js";
 import { validateBody, validateParams, validateQuery } from "../../middleware/validate.middleware.js";
@@ -19,7 +20,7 @@ const validateEmptyBody = validateBody(z.strictObject({}).default({}));
 export function createMonitorRoutes(db: Parameters<typeof createMonitorController>[0]) {
   const router = Router();
   const requireAuth = createRequireAuth(db);
-  const controller = createMonitorController(db);
+  const controller = createMonitorController(db, env.MONITORS_PER_USER_LIMIT);
 
   router.use(requireAuth);
   router.post("/", parseJson, validateBody(createMonitorSchema), controller.createMonitor);

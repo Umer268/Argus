@@ -121,6 +121,28 @@ test("routes scheduled and incident events to their queues using the event UUIDs
   }
 });
 
+test("drains claimed publication on shutdown without claiming another batch", async () => {
+  const { queues, transport } = await openPublisher();
+  const events = [await insert(), await insert()];
+  const shutdown = new AbortController();
+
+  const result = await runPublisherIteration(db, {
+    ...transport,
+    publish: (event) => {
+      shutdown.abort();
+      return transport.publish(event);
+    },
+  }, { ...options, batchSize: 1 }, logger, shutdown.signal);
+  expect(result).toMatchObject({ claimed: 1, published: 1, infrastructureFailure: false });
+  expect(await runPublisherIteration(db, transport, options, logger, shutdown.signal)).toMatchObject({
+    claimed: 0, published: 0,
+  });
+  const stored = await Promise.all(events.map(({ id }) => readEvent(id)));
+  expect(stored.filter(({ published_at }) => published_at !== null)).toHaveLength(1);
+  expect(stored.filter(({ attempts }) => attempts === 0)).toHaveLength(1);
+  expect(await queues.monitoring.getWaitingCount()).toBe(1);
+});
+
 test("does not claim pending events while the producer knows Redis is unavailable", async () => {
   const { connection, transport } = await openPublisher();
   const event = await insert();

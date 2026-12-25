@@ -1,4 +1,4 @@
-import { RawCheckHistoryUnavailableError } from "@argus/database";
+import { MonitorLimitExceededError, RawCheckHistoryUnavailableError } from "@argus/database";
 import type { createLogger } from "@argus/logger";
 import type { ErrorRequestHandler } from "express";
 import { AccountAlreadyExistsError, InvalidCredentialsError } from "../modules/auth/auth.errors.js";
@@ -11,7 +11,9 @@ export function createErrorMiddleware(
 ): ErrorRequestHandler {
   return (error: unknown, _request, response, _next) => {
     if (response.headersSent) {
-      logger.error("Request failed after response headers were sent.");
+      logger.error("Request failed after response headers were sent.", {
+        requestId: response.get("X-Request-ID"), errorCategory: "response_started",
+      });
       response.destroy();
       return;
     }
@@ -33,6 +35,11 @@ export function createErrorMiddleware(
 
     if (error instanceof RawCheckHistoryUnavailableError) {
       response.status(422).json({ error: "raw_history_unavailable", available_from: error.availableFrom });
+      return;
+    }
+
+    if (error instanceof MonitorLimitExceededError) {
+      response.status(409).json({ error: "monitor_limit_reached", limit: error.limit });
       return;
     }
 
@@ -68,7 +75,9 @@ export function createErrorMiddleware(
       }
     }
 
-    logger.error("Unexpected request error.");
+    logger.error("Unexpected request error.", {
+      requestId: response.get("X-Request-ID"), errorCategory: "internal_error",
+    });
     response.status(500).json({ error: "internal_server_error" });
   };
 }

@@ -11,6 +11,8 @@ beforeEach(() => {
   vi.stubEnv("REDIS_URL", "redis://127.0.0.1:6379");
   vi.stubEnv("JWT_SECRET", jwtSecret);
   vi.stubEnv("EMAIL_DELIVERY_MODE", "disabled");
+  vi.stubEnv("TRUST_PROXY_CIDRS", undefined);
+  vi.stubEnv("MONITORS_PER_USER_LIMIT", undefined);
   vi.stubEnv("EMAIL_OTP_SECRET", otpSecret);
   vi.stubEnv("EMAIL_OTP_TTL_SECONDS", undefined);
   vi.stubEnv("EMAIL_OTP_MAX_ATTEMPTS", undefined);
@@ -51,6 +53,23 @@ test.each([
 ] as const)("rejects %s values outside the fixed signup OTP limits", async (name, value) => {
   vi.stubEnv(name, value);
   await expect(import("../../src/config/env.js")).rejects.toThrow(name);
+});
+
+test("validates Nginx addresses explicitly and rejects a trust-all range", async () => {
+  vi.stubEnv("TRUST_PROXY_CIDRS", "127.0.0.1/32, ::1/128");
+  const { env } = await import("../../src/config/env.js");
+  expect(env.TRUST_PROXY_CIDRS).toEqual(["127.0.0.1/32", "::1/128"]);
+  expect(env.MONITORS_PER_USER_LIMIT).toBe(20);
+  vi.resetModules();
+  vi.stubEnv("TRUST_PROXY_CIDRS", "0.0.0.0/0");
+  await expect(import("../../src/config/env.js")).rejects.toThrow("TRUST_PROXY_CIDRS");
+});
+
+test("requires explicit Redis and an HTTPS origin in production", async () => {
+  vi.stubEnv("NODE_ENV", "production");
+  vi.stubEnv("REDIS_URL", undefined);
+  vi.stubEnv("FRONTEND_ORIGIN", "http://app.example.test");
+  await expect(import("../../src/config/env.js")).rejects.toThrow(/REDIS_URL[\s\S]*FRONTEND_ORIGIN/);
 });
 
 test("accepts explicit per-IP limits and a daily issuance budget", async () => {

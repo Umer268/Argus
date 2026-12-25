@@ -7,6 +7,9 @@ import { runSchedulerTick } from "./scheduler.service.js";
 const logger = createLogger("scheduler");
 const pool = createDatabasePool(env.DATABASE_URL, {
   application_name: "argus-scheduler",
+  max: env.DB_POOL_MAX,
+  statement_timeout: 10_000,
+  query_timeout: 11_000,
   onError: () => logger.error("Idle PostgreSQL connection failed."),
 });
 const shutdown = new AbortController();
@@ -16,6 +19,11 @@ function requestShutdown(receivedSignal: NodeJS.Signals): void {
   if (signal.aborted) return;
   logger.info("Shutting down scheduler", { signal: receivedSignal });
   shutdown.abort();
+  const deadline = setTimeout(() => {
+    logger.error("Shutdown deadline exceeded", { errorCategory: "shutdown_timeout" });
+    process.exit(1);
+  }, 30_000);
+  deadline.unref();
 }
 
 process.on("SIGINT", requestShutdown);
