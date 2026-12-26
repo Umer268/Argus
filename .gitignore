@@ -12,3 +12,4 @@ coverage/
 /benchmarks/.local/
 /benchmarks/results/
 !/benchmarks/.env.benchmark.example
+/apps/design-reference

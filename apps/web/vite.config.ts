@@ -1,0 +1,17 @@
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+import { apiBasePath } from "./src/api/client.ts";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  envDir: false,
+  envPrefix: [],
+  server: {
+    port: 5173,
+    strictPort: true,
+    proxy: {
+      [apiBasePath]: "http://127.0.0.1:3000",
+    },
+  },
+});
