@@ -1,0 +1,3380 @@
+# The public Argus contract. See docs:sync in the API package for Zod-generated components.
+openapi: 3.1.0
+info:
+  title: Argus API
+  version: 1.0.0
+  description: "API for Argus uptime monitoring, alert notifications and account
+    management. JSON responses use X-Request-ID for request correlation.
+    Authentication and protected resources send Cache-Control: no-store. Access
+    tokens are versioned JWTs with a 900-second default lifetime. Rolling data
+    ranges use inclusive starts and exclusive ends."
+servers:
+  - url: /
+    description: Current host, including the Nginx proxy
+  - url: http://localhost:3000
+    description: Default local API listener
+tags:
+  - name: Authentication
+    description: Signup, password recovery, Google Identity Services and session lifecycle.
+  - name: Monitors
+    description: Create and manage monitors owned by the authenticated user.
+  - name: Check history
+    description: Raw checks and stable cursor pagination.
+  - name: Notifications
+    description: Read-only notification history and safe delivery metadata.
+  - name: Analytics
+    description: Uptime, latency and recent incidents.
+  - name: Health
+    description: Service liveness and dependency readiness.
+  - name: Documentation
+    description: Conditionally enabled API reference and specification.
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/auth/signup/request-otp:
+    post:
+      operationId: requestSignupOtp
+      tags:
+        - Authentication
+      summary: Request a signup challenge
+      description: Issues an email-bound challenge lasting ten minutes. Delivery uses
+        the configured provider and recipient policy. Eligible requests return
+        202 without identifying existing accounts or confirming delivery.
+        Signups are capped by IP, normalized email, a 60-second resend cooldown
+        and the shared daily issuance budget.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailRequest"
+            example:
+              email: alex@example.test
+      responses:
+        "202":
+          description: Request accepted for processing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OtpChallenge"
+              example:
+                challengeId: 80d1ac68-ca61-463e-b74a-3f3c8d657d93
+                expiresInSeconds: 600
+                resendCooldownSeconds: 60
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedEncoding"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SignupUnavailable"
+  /api/v1/auth/signup:
+    post:
+      operationId: signup
+      tags:
+        - Authentication
+      summary: Create a verified password account
+      description: Provide the matching signup challenge ID and six-digit string from
+        email with the normalized email. The challenge is purpose-bound, has at
+        most five incorrect attempts, and cannot create another account after
+        success. A temporary database write failure can be retried with the same
+        verified challenge while it is valid. An existing account cannot be
+        overwritten. Sign in separately after registration.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SignupRequest"
+      responses:
+        "201":
+          description: Verified account created. This response contains the user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+              example:
+                id: 234a363e-a4b7-469a-bf00-9b889cb841c3
+                name: Alex Example
+                email: alex@example.test
+                email_verified_at: 2026-03-15T12:00:00.000Z
+                avatar_url: null
+                created_at: 2026-03-15T12:00:00.000Z
+                updated_at: 2026-03-15T12:00:00.000Z
+        "400":
+          $ref: "#/components/responses/InvalidSignup"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedEncoding"
+        "429":
+          $ref: "#/components/responses/SignupRateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/SignupUnavailable"
+  /api/v1/auth/forgot-password:
+    post:
+      operationId: forgotPassword
+      tags:
+        - Authentication
+      summary: Request a password-reset challenge
+      description: Returns a generic challenge response for eligible submissions,
+        including unknown and ineligible accounts. A challenge lasts ten minutes
+        and has a 60-second resend cooldown. Signup challenges cannot authorize
+        reset. Delivery is asynchronous and subject to recipient verification,
+        auth-email quotas and the IP limit.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmailRequest"
+            example:
+              email: alex@example.test
+      responses:
+        "202":
+          description: Request accepted for processing.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OtpChallenge"
+              example:
+                challengeId: 80d1ac68-ca61-463e-b74a-3f3c8d657d93
+                expiresInSeconds: 600
+                resendCooldownSeconds: 60
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedEncoding"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/RateLimitUnavailable"
+  /api/v1/auth/reset-password:
+    post:
+      operationId: resetPassword
+      tags:
+        - Authentication
+      summary: Set a new password with a reset challenge
+      description: Submits the six-digit reset code and a new password. A successful
+        reset consumes the challenge, revokes all refresh sessions and
+        increments the authentication version. Previously issued access tokens
+        become unauthorized.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResetPasswordRequest"
+      responses:
+        "204":
+          description: Password reset completed.
+        "400":
+          $ref: "#/components/responses/InvalidReset"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedEncoding"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/RateLimitUnavailable"
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      tags:
+        - Authentication
+      summary: Sign in with email and password
+      description: Requires JSON and the configured exact frontend Origin. Sends an
+        HttpOnly refresh cookie and a Bearer access token in the JSON body.
+        Password login uses email and password. Default limits are 50 attempts
+        per IP and 20 per normalized email in 15 minutes.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated session created.
+          headers:
+            Set-Cookie:
+              description: Sets the HttpOnly argus_refresh_token cookie. SameSite=Lax,
+                Path=/api/v1/auth, Secure in production.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResult"
+              example:
+                accessToken: <access-token>
+                user:
+                  id: 234a363e-a4b7-469a-bf00-9b889cb841c3
+                  name: Alex Example
+                  email: alex@example.test
+                  email_verified_at: 2026-03-15T12:00:00.000Z
+                  avatar_url: null
+                  created_at: 2026-03-15T12:00:00.000Z
+                  updated_at: 2026-03-15T12:00:00.000Z
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/InvalidCredentials"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedAuthContent"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/RateLimitUnavailable"
+    options:
+      operationId: loginPreflight
+      tags:
+        - Authentication
+      summary: CORS preflight for login
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/PreflightMethod"
+      responses:
+        "204":
+          description: Origin is allowed.
+          headers:
+            Access-Control-Allow-Origin:
+              schema:
+                type: string
+            Access-Control-Allow-Credentials:
+              schema:
+                type: string
+                const: "true"
+            Access-Control-Allow-Methods:
+              schema:
+                type: string
+                example: GET,POST
+            Access-Control-Allow-Headers:
+              schema:
+                type: string
+                example: Content-Type,Authorization
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/auth/me:
+    get:
+      operationId: getCurrentUser
+      tags:
+        - Authentication
+      summary: Get the signed-in user
+      responses:
+        "200":
+          description: Current user.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+              example:
+                id: 234a363e-a4b7-469a-bf00-9b889cb841c3
+                name: Alex Example
+                email: alex@example.test
+                email_verified_at: 2026-03-15T12:00:00.000Z
+                avatar_url: null
+                created_at: 2026-03-15T12:00:00.000Z
+                updated_at: 2026-03-15T12:00:00.000Z
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/auth/google/challenge:
+    post:
+      operationId: createGoogleChallenge
+      tags:
+        - Authentication
+      summary: Get a Google sign-in nonce
+      description: Send an empty JSON object with the configured exact frontend
+        Origin. Argus sets an HttpOnly challenge cookie and returns the nonce
+        for Google Identity Services. The challenge expires after 300 seconds
+        and is single-use.
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmptyRequest"
+            example: {}
+      responses:
+        "200":
+          description: Google nonce and challenge cookie issued.
+          headers:
+            Set-Cookie:
+              description: Sets the Google challenge cookie. It is HttpOnly, SameSite=Lax and
+                scoped to /. Production uses Secure and the
+                __Host-argus_google_challenge name. Development uses
+                argus_google_challenge.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GoogleNonce"
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedAuthContent"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/GoogleUnavailable"
+    options:
+      operationId: googleChallengePreflight
+      tags:
+        - Authentication
+      summary: CORS preflight for googleChallenge
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/PreflightMethod"
+      responses:
+        "204":
+          description: Origin is allowed.
+          headers:
+            Access-Control-Allow-Origin:
+              schema:
+                type: string
+            Access-Control-Allow-Credentials:
+              schema:
+                type: string
+                const: "true"
+            Access-Control-Allow-Methods:
+              schema:
+                type: string
+                example: GET,POST
+            Access-Control-Allow-Headers:
+              schema:
+                type: string
+                example: Content-Type,Authorization
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/auth/google:
+    post:
+      operationId: loginWithGoogle
+      tags:
+        - Authentication
+      summary: Sign in with a Google ID credential
+      description: Submit the credential issued by Google Identity Services for the
+        returned nonce. This consumes the challenge and clears its cookie. Argus
+        verifies the issuer, audience, verified email and nonce. If an existing
+        email has no matched Google identity, the operation returns 409. Google
+        sign-in issues the same session cookies and access token as password
+        sign-in.
+      security:
+        - googleChallenge: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoogleCredentialRequest"
+      responses:
+        "200":
+          description: Google-authenticated session created.
+          headers:
+            Set-Cookie:
+              description: Clears the Google challenge cookie and sets the refresh cookie in
+                separate Set-Cookie headers.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginResult"
+              example:
+                accessToken: <access-token>
+                user:
+                  id: 234a363e-a4b7-469a-bf00-9b889cb841c3
+                  name: Alex Example
+                  email: alex@example.test
+                  email_verified_at: 2026-03-15T12:00:00.000Z
+                  avatar_url: null
+                  created_at: 2026-03-15T12:00:00.000Z
+                  updated_at: 2026-03-15T12:00:00.000Z
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/InvalidGoogle"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "409":
+          $ref: "#/components/responses/AccountConflict"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedAuthContent"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/GoogleUnavailable"
+    options:
+      operationId: googleLoginPreflight
+      tags:
+        - Authentication
+      summary: CORS preflight for googleLogin
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/PreflightMethod"
+      responses:
+        "204":
+          description: Origin is allowed.
+          headers:
+            Access-Control-Allow-Origin:
+              schema:
+                type: string
+            Access-Control-Allow-Credentials:
+              schema:
+                type: string
+                const: "true"
+            Access-Control-Allow-Methods:
+              schema:
+                type: string
+                example: GET,POST
+            Access-Control-Allow-Headers:
+              schema:
+                type: string
+                example: Content-Type,Authorization
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/auth/refresh:
+    post:
+      operationId: refreshSession
+      tags:
+        - Authentication
+      summary: Rotate the refresh token
+      description: Send an empty JSON object with the exact frontend Origin and
+        include browser credentials. A valid refresh cookie is replaced and a
+        new access token is returned. The absolute refresh session lasts seven
+        days. Reuse of a rotated token revokes that session. Serialize refresh
+        requests across tabs and concurrent requests.
+      security:
+        - refreshCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmptyRequest"
+            example: {}
+      responses:
+        "200":
+          description: Refresh token rotated.
+          headers:
+            Set-Cookie:
+              description: Sets the HttpOnly argus_refresh_token cookie. SameSite=Lax,
+                Path=/api/v1/auth, Secure in production.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RefreshResult"
+              example:
+                accessToken: <rotated-access-token>
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/InvalidRefresh"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedAuthContent"
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/RateLimitUnavailable"
+    options:
+      operationId: refreshPreflight
+      tags:
+        - Authentication
+      summary: CORS preflight for refresh
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/PreflightMethod"
+      responses:
+        "204":
+          description: Origin is allowed.
+          headers:
+            Access-Control-Allow-Origin:
+              schema:
+                type: string
+            Access-Control-Allow-Credentials:
+              schema:
+                type: string
+                const: "true"
+            Access-Control-Allow-Methods:
+              schema:
+                type: string
+                example: GET,POST
+            Access-Control-Allow-Headers:
+              schema:
+                type: string
+                example: Content-Type,Authorization
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      tags:
+        - Authentication
+      summary: Revoke the refresh session and clear its cookie
+      description: Send empty JSON with the exact frontend Origin. The refresh cookie
+        is optional. A recognized active refresh session is revoked. The request
+        clears the cookie and returns 204 even when no session is found. Discard
+        the browser's access token after logout. An already issued access token
+        can remain valid until expiration.
+      security:
+        - {}
+        - refreshCookie: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmptyRequest"
+            example: {}
+      responses:
+        "204":
+          description: Logout completed.
+          headers:
+            Set-Cookie:
+              description: Clears the refresh-token cookie.
+              schema:
+                type: string
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedAuthContent"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+    options:
+      operationId: logoutPreflight
+      tags:
+        - Authentication
+      summary: CORS preflight for logout
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Origin"
+        - $ref: "#/components/parameters/PreflightMethod"
+      responses:
+        "204":
+          description: Origin is allowed.
+          headers:
+            Access-Control-Allow-Origin:
+              schema:
+                type: string
+            Access-Control-Allow-Credentials:
+              schema:
+                type: string
+                const: "true"
+            Access-Control-Allow-Methods:
+              schema:
+                type: string
+                example: GET,POST
+            Access-Control-Allow-Headers:
+              schema:
+                type: string
+                example: Content-Type,Authorization
+        "403":
+          $ref: "#/components/responses/OriginRejected"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/monitors:
+    get:
+      operationId: listMonitors
+      tags:
+        - Monitors
+      summary: List owned monitors
+      description: Excludes soft-deleted monitors and sorts by creation time and ID
+        descending. Uses offset pagination. The response echoes limit and offset
+        and has no total count.
+      parameters:
+        - $ref: "#/components/parameters/MonitorListLimit"
+        - $ref: "#/components/parameters/MonitorListOffset"
+      responses:
+        "200":
+          description: Monitor page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonitorPage"
+              example:
+                items:
+                  - id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                    user_id: 234a363e-a4b7-469a-bf00-9b889cb841c3
+                    name: Public website
+                    url: https://status.example.test/health
+                    interval_seconds: 60
+                    method: GET
+                    timeout_ms: 5000
+                    expected_status: 200
+                    failure_threshold: 3
+                    recovery_threshold: 2
+                    is_active: true
+                    next_check_at: 2026-03-15T12:04:00.000Z
+                    created_at: 2026-03-15T12:00:00.000Z
+                    updated_at: 2026-03-15T12:00:00.000Z
+                    state:
+                      monitor_id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                      status: UNKNOWN
+                      consecutive_failures: 0
+                      consecutive_successes: 0
+                      last_response_time_ms: null
+                      last_status_code: null
+                      last_processed_at: null
+                      last_checked_at: null
+                      updated_at: 2026-03-15T12:00:00.000Z
+                limit: 20
+                offset: 0
+        "400":
+          $ref: "#/components/responses/InvalidQuery"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+    post:
+      operationId: createMonitor
+      tags:
+        - Monitors
+      summary: Create a monitor
+      description: Provide a name and absolute HTTP or HTTPS URL. The API validates
+        the URL and the worker independently enforces public destinations and
+        default HTTP/HTTPS ports. The timeout is in milliseconds and the
+        schedule interval is in seconds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateMonitorRequest"
+            example:
+              name: Public website
+              url: https://status.example.test/health
+              interval_seconds: 60
+      responses:
+        "201":
+          description: Monitor configuration and current state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+              example:
+                id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                user_id: 234a363e-a4b7-469a-bf00-9b889cb841c3
+                name: Public website
+                url: https://status.example.test/health
+                interval_seconds: 60
+                method: GET
+                timeout_ms: 5000
+                expected_status: 200
+                failure_threshold: 3
+                recovery_threshold: 2
+                is_active: true
+                next_check_at: 2026-03-15T12:04:00.000Z
+                created_at: 2026-03-15T12:00:00.000Z
+                updated_at: 2026-03-15T12:00:00.000Z
+                state:
+                  monitor_id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                  status: UNKNOWN
+                  consecutive_failures: 0
+                  consecutive_successes: 0
+                  last_response_time_ms: null
+                  last_status_code: null
+                  last_processed_at: null
+                  last_checked_at: null
+                  updated_at: 2026-03-15T12:00:00.000Z
+        "400":
+          $ref: "#/components/responses/InvalidBody"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/MonitorLimit"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedEncoding"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/monitors/{monitorId}:
+    get:
+      operationId: getMonitor
+      tags:
+        - Monitors
+      summary: Get an owned monitor
+      parameters:
+        - $ref: "#/components/parameters/MonitorId"
+      responses:
+        "200":
+          description: Monitor configuration and current state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+              example:
+                id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                user_id: 234a363e-a4b7-469a-bf00-9b889cb841c3
+                name: Public website
+                url: https://status.example.test/health
+                interval_seconds: 60
+                method: GET
+                timeout_ms: 5000
+                expected_status: 200
+                failure_threshold: 3
+                recovery_threshold: 2
+                is_active: true
+                next_check_at: 2026-03-15T12:04:00.000Z
+                created_at: 2026-03-15T12:00:00.000Z
+                updated_at: 2026-03-15T12:00:00.000Z
+                state:
+                  monitor_id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                  status: UNKNOWN
+                  consecutive_failures: 0
+                  consecutive_successes: 0
+                  last_response_time_ms: null
+                  last_status_code: null
+                  last_processed_at: null
+                  last_checked_at: null
+                  updated_at: 2026-03-15T12:00:00.000Z
+        "400":
+          $ref: "#/components/responses/InvalidParams"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+    patch:
+      operationId: updateMonitor
+      tags:
+        - Monitors
+      summary: Update monitor configuration
+      description: Provide at least one supported configuration field. Use the pause
+        and resume actions to change activation. Check-affecting changes can
+        reset health and administratively close a current incident.
+      parameters:
+        - $ref: "#/components/parameters/MonitorId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMonitorRequest"
+            example:
+              interval_seconds: 120
+      responses:
+        "200":
+          description: Monitor configuration and current state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+              example:
+                id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                user_id: 234a363e-a4b7-469a-bf00-9b889cb841c3
+                name: Public website
+                url: https://status.example.test/health
+                interval_seconds: 60
+                method: GET
+                timeout_ms: 5000
+                expected_status: 200
+                failure_threshold: 3
+                recovery_threshold: 2
+                is_active: true
+                next_check_at: 2026-03-15T12:04:00.000Z
+                created_at: 2026-03-15T12:00:00.000Z
+                updated_at: 2026-03-15T12:00:00.000Z
+                state:
+                  monitor_id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                  status: UNKNOWN
+                  consecutive_failures: 0
+                  consecutive_successes: 0
+                  last_response_time_ms: null
+                  last_status_code: null
+                  last_processed_at: null
+                  last_checked_at: null
+                  updated_at: 2026-03-15T12:00:00.000Z
+        "400":
+          $ref: "#/components/responses/InvalidBodyOrParams"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedEncoding"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+    delete:
+      operationId: deleteMonitor
+      tags:
+        - Monitors
+      summary: Soft-delete a monitor
+      description: Stops monitoring and can administratively close an incident. Owned
+        history and analytics may remain available until retention expires.
+      parameters:
+        - $ref: "#/components/parameters/MonitorId"
+      responses:
+        "204":
+          description: Monitor deleted.
+        "400":
+          $ref: "#/components/responses/InvalidParams"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/monitors/{monitorId}/pause:
+    post:
+      operationId: pauseMonitor
+      tags:
+        - Monitors
+      summary: Pause a monitor
+      description: Pauses scheduling for the owned monitor.
+      parameters:
+        - $ref: "#/components/parameters/MonitorId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmptyRequest"
+            example: {}
+      responses:
+        "200":
+          description: Monitor configuration and current state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+              example:
+                id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                user_id: 234a363e-a4b7-469a-bf00-9b889cb841c3
+                name: Public website
+                url: https://status.example.test/health
+                interval_seconds: 60
+                method: GET
+                timeout_ms: 5000
+                expected_status: 200
+                failure_threshold: 3
+                recovery_threshold: 2
+                is_active: true
+                next_check_at: 2026-03-15T12:04:00.000Z
+                created_at: 2026-03-15T12:00:00.000Z
+                updated_at: 2026-03-15T12:00:00.000Z
+                state:
+                  monitor_id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                  status: UNKNOWN
+                  consecutive_failures: 0
+                  consecutive_successes: 0
+                  last_response_time_ms: null
+                  last_status_code: null
+                  last_processed_at: null
+                  last_checked_at: null
+                  updated_at: 2026-03-15T12:00:00.000Z
+        "400":
+          $ref: "#/components/responses/InvalidBodyOrParams"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedEncoding"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/monitors/{monitorId}/resume:
+    post:
+      operationId: resumeMonitor
+      tags:
+        - Monitors
+      summary: Resume a monitor
+      description: Resumes scheduling. A changed activation resets health and can
+        administratively close an open incident.
+      parameters:
+        - $ref: "#/components/parameters/MonitorId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/EmptyRequest"
+            example: {}
+      responses:
+        "200":
+          description: Monitor configuration and current state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Monitor"
+              example:
+                id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                user_id: 234a363e-a4b7-469a-bf00-9b889cb841c3
+                name: Public website
+                url: https://status.example.test/health
+                interval_seconds: 60
+                method: GET
+                timeout_ms: 5000
+                expected_status: 200
+                failure_threshold: 3
+                recovery_threshold: 2
+                is_active: true
+                next_check_at: 2026-03-15T12:04:00.000Z
+                created_at: 2026-03-15T12:00:00.000Z
+                updated_at: 2026-03-15T12:00:00.000Z
+                state:
+                  monitor_id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                  status: UNKNOWN
+                  consecutive_failures: 0
+                  consecutive_successes: 0
+                  last_response_time_ms: null
+                  last_status_code: null
+                  last_processed_at: null
+                  last_checked_at: null
+                  updated_at: 2026-03-15T12:00:00.000Z
+        "400":
+          $ref: "#/components/responses/InvalidBodyOrParams"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "413":
+          $ref: "#/components/responses/BodyTooLarge"
+        "415":
+          $ref: "#/components/responses/UnsupportedEncoding"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/checks:
+    get:
+      operationId: listChecks
+      tags:
+        - Check history
+      summary: List raw checks across owned monitors
+      description: Returns raw checks ordered by scheduled_at and ID descending. The
+        default window is the previous 24 hours and the maximum width is 30
+        days. Follow next_cursor until it is null. The archive cutoff can make a
+        requested window unavailable, yielding 422. IDs and large byte counts
+        are JSON strings. An optional monitor_id restricts the result.
+      parameters:
+        - $ref: "#/components/parameters/FilterMonitorId"
+        - $ref: "#/components/parameters/Success"
+        - $ref: "#/components/parameters/StatusCode"
+        - $ref: "#/components/parameters/ErrorType"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - $ref: "#/components/parameters/HistoryLimit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Raw check page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckPage"
+              example:
+                items:
+                  - id: "9007199254740993"
+                    monitor_id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                    monitor_name: Public website
+                    scheduled_at: 2026-03-15T12:00:00.000001Z
+                    started_at: 2026-03-15T12:00:00.012000Z
+                    completed_at: 2026-03-15T12:00:00.083000Z
+                    response_time_ms: 71
+                    status_code: 200
+                    response_size_bytes: "332"
+                    is_success: true
+                    error_type: null
+                    error_message: null
+                next_cursor: null
+        "400":
+          $ref: "#/components/responses/InvalidQuery"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "422":
+          $ref: "#/components/responses/RawHistoryUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/monitors/{monitorId}/checks:
+    get:
+      operationId: listMonitorChecks
+      tags:
+        - Check history
+      summary: List raw checks for one owned monitor
+      description: Returns raw checks ordered by scheduled_at and ID descending. The
+        default window is the previous 24 hours and the maximum width is 30
+        days. Follow next_cursor until it is null. The archive cutoff can make a
+        requested window unavailable, yielding 422. IDs and large byte counts
+        are JSON strings. Owners can read history for soft-deleted monitors.
+      parameters:
+        - $ref: "#/components/parameters/MonitorId"
+        - $ref: "#/components/parameters/Success"
+        - $ref: "#/components/parameters/StatusCode"
+        - $ref: "#/components/parameters/ErrorType"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - $ref: "#/components/parameters/HistoryLimit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Raw check page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckPage"
+              example:
+                items:
+                  - id: "9007199254740993"
+                    monitor_id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                    monitor_name: Public website
+                    scheduled_at: 2026-03-15T12:00:00.000001Z
+                    started_at: 2026-03-15T12:00:00.012000Z
+                    completed_at: 2026-03-15T12:00:00.083000Z
+                    response_time_ms: 71
+                    status_code: 200
+                    response_size_bytes: "332"
+                    is_success: true
+                    error_type: null
+                    error_message: null
+                next_cursor: null
+        "400":
+          $ref: "#/components/responses/InvalidParamsOrQuery"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "422":
+          $ref: "#/components/responses/RawHistoryUnavailable"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/notifications:
+    get:
+      operationId: listNotifications
+      tags:
+        - Notifications
+      summary: List incident notification history
+      description: Lists notifications through the authenticated user's monitor
+        ownership, including soft-deleted monitors. Sorts by created_at and ID
+        descending. The window defaults to 24 hours and supports at most 30
+        days. Preserve the original request settings via next_cursor. SENT means
+        provider acceptance.
+      parameters:
+        - $ref: "#/components/parameters/FilterMonitorId"
+        - $ref: "#/components/parameters/FilterIncidentId"
+        - $ref: "#/components/parameters/NotificationStatus"
+        - $ref: "#/components/parameters/NotificationEvent"
+        - $ref: "#/components/parameters/NotificationChannel"
+        - $ref: "#/components/parameters/From"
+        - $ref: "#/components/parameters/To"
+        - $ref: "#/components/parameters/HistoryLimit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Notification page.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationPage"
+              example:
+                items:
+                  - id: d0db5f2c-855d-468e-8fd3-1e7905c8706b
+                    incident_id: c244a9b7-fc8e-4f10-9db6-23e59873f91c
+                    monitor_id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                    monitor_name: Public website
+                    event_type: OPENED
+                    channel: EMAIL
+                    status: SENT
+                    recipient: alex@example.test
+                    attempts: 1
+                    created_at: 2026-03-15T11:58:00.000001Z
+                    sent_at: 2026-03-15T11:58:01.000002Z
+                    completed_at: 2026-03-15T11:58:01.000002Z
+                next_cursor: null
+        "400":
+          $ref: "#/components/responses/InvalidQuery"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/notifications/{notificationId}:
+    get:
+      operationId: getNotification
+      tags:
+        - Notifications
+      summary: Get notification delivery metadata
+      parameters:
+        - $ref: "#/components/parameters/NotificationId"
+      responses:
+        "200":
+          description: Owned notification.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NotificationDetail"
+              example:
+                id: d0db5f2c-855d-468e-8fd3-1e7905c8706b
+                incident_id: c244a9b7-fc8e-4f10-9db6-23e59873f91c
+                monitor_id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                monitor_name: Public website
+                event_type: OPENED
+                channel: EMAIL
+                status: SENT
+                recipient: alex@example.test
+                attempts: 1
+                created_at: 2026-03-15T11:58:00.000001Z
+                sent_at: 2026-03-15T11:58:01.000002Z
+                completed_at: 2026-03-15T11:58:01.000002Z
+                delivery_uncertain: false
+        "400":
+          $ref: "#/components/responses/InvalidParams"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotificationNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/monitors/{monitorId}/analytics:
+    get:
+      operationId: getMonitorAnalytics
+      tags:
+        - Analytics
+      summary: Get monitor uptime and latency analytics
+      description: Uptime is successful divided by recorded checks times 100. Latency
+        uses successful checks with a non-null duration, in milliseconds. Empty
+        buckets have zero counts and null uptime and latency. Missed checks do
+        not count. Raw checks are retained for seven days by default and daily
+        aggregates for 90 days. When the request starts before the archive
+        cutoff, the API uses UTC calendar-day buckets and rounds a partial
+        archived start forward to midnight. Read the effective from, to and
+        bucket in the response. Archived periods cannot produce exact
+        percentiles or status distributions. Owners can read retained analytics
+        for soft-deleted monitors. Fully raw buckets still have exact P95 when
+        they contain latency samples. The summary and status distribution use
+        the effective interval as a whole.
+      parameters:
+        - $ref: "#/components/parameters/MonitorId"
+        - $ref: "#/components/parameters/AnalyticsRange"
+        - $ref: "#/components/parameters/AnalyticsBucket"
+      responses:
+        "200":
+          description: Monitor analytics and ordered time series.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MonitorAnalytics"
+              example:
+                monitor_id: 67480a8a-6e12-4f47-9ebd-4ebe631b72f8
+                range: 1h
+                from: 2026-03-15T12:00:00.000Z
+                to: 2026-03-15T13:00:00.000Z
+                bucket: 1h
+                raw_available_from: 2026-03-08T00:00:00.000Z
+                summary:
+                  total_checks: 1
+                  successful_checks: 1
+                  failed_checks: 0
+                  latency_sample_count: 1
+                  uptime_percentage: 100
+                  avg_response_time_ms: 71
+                  min_response_time_ms: 71
+                  max_response_time_ms: 71
+                  p50_response_time_ms: 71
+                  p95_response_time_ms: 71
+                  p99_response_time_ms: 71
+                status_code_distribution:
+                  - status_code: 200
+                    count: 1
+                time_series:
+                  - bucket_start: 2026-03-15T12:00:00.000Z
+                    total_checks: 1
+                    successful_checks: 1
+                    failed_checks: 0
+                    uptime_percentage: 100
+                    avg_response_time_ms: 71
+                    p95_response_time_ms: 71
+        "400":
+          $ref: "#/components/responses/InvalidParamsOrQuery"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/MonitorNotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/dashboard/overview:
+    get:
+      operationId: getDashboardOverview
+      tags:
+        - Analytics
+      summary: Get dashboard totals, recent incidents and trends
+      description: Uptime is successful divided by recorded checks times 100. Latency
+        uses successful checks with a non-null duration, in milliseconds. Empty
+        buckets have zero counts and null uptime and latency. Missed checks do
+        not count. Raw checks are retained for seven days by default and daily
+        aggregates for 90 days. When the request starts before the archive
+        cutoff, the API uses UTC calendar-day buckets and rounds a partial
+        archived start forward to midnight. Read the effective from, to and
+        bucket in the response. Archived periods cannot produce exact
+        percentiles or status distributions. The dashboard includes active and
+        paused non-deleted monitors. Overall uptime and latency are weighted by
+        check and sample counts. Health and attention include active monitors
+        only. It returns up to five recent incidents and ten attention monitors.
+        Open counts include older open incidents. Date-filtered recoveries count
+        only RECOVERED. There is no separate incident history route.
+      parameters:
+        - $ref: "#/components/parameters/DashboardRange"
+      responses:
+        "200":
+          description: Overview for the current owner.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DashboardOverview"
+              example:
+                range: 7d
+                from: 2026-03-09T00:00:00.000Z
+                to: 2026-03-15T12:00:00.000Z
+                bucket: 1d
+                raw_available_from: 2026-03-14T00:00:00.000Z
+                monitor_summary:
+                  total_monitors: 0
+                  active_monitors: 0
+                  paused_monitors: 0
+                  up_monitors: 0
+                  down_monitors: 0
+                  suspect_monitors: 0
+                  unknown_monitors: 0
+                check_summary:
+                  total_checks: 0
+                  successful_checks: 0
+                  failed_checks: 0
+                  uptime_percentage: null
+                  avg_response_time_ms: null
+                  p95_response_time_ms: null
+                  latency_sample_count: 0
+                incident_summary:
+                  open_incidents: 0
+                  opened_incidents: 0
+                  recovered_incidents: 0
+                recent_incidents: []
+                monitors_requiring_attention: []
+                time_series:
+                  - bucket_start: 2026-03-09T00:00:00.000Z
+                    total_checks: 0
+                    successful_checks: 0
+                    failed_checks: 0
+                    uptime_percentage: null
+                    avg_response_time_ms: null
+                  - bucket_start: 2026-03-10T00:00:00.000Z
+                    total_checks: 0
+                    successful_checks: 0
+                    failed_checks: 0
+                    uptime_percentage: null
+                    avg_response_time_ms: null
+                  - bucket_start: 2026-03-11T00:00:00.000Z
+                    total_checks: 0
+                    successful_checks: 0
+                    failed_checks: 0
+                    uptime_percentage: null
+                    avg_response_time_ms: null
+                  - bucket_start: 2026-03-12T00:00:00.000Z
+                    total_checks: 0
+                    successful_checks: 0
+                    failed_checks: 0
+                    uptime_percentage: null
+                    avg_response_time_ms: null
+                  - bucket_start: 2026-03-13T00:00:00.000Z
+                    total_checks: 0
+                    successful_checks: 0
+                    failed_checks: 0
+                    uptime_percentage: null
+                    avg_response_time_ms: null
+                  - bucket_start: 2026-03-14T00:00:00.000Z
+                    total_checks: 0
+                    successful_checks: 0
+                    failed_checks: 0
+                    uptime_percentage: null
+                    avg_response_time_ms: null
+                  - bucket_start: 2026-03-15T00:00:00.000Z
+                    total_checks: 0
+                    successful_checks: 0
+                    failed_checks: 0
+                    uptime_percentage: null
+                    avg_response_time_ms: null
+        "400":
+          $ref: "#/components/responses/InvalidQuery"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /health:
+    get:
+      operationId: getHealth
+      tags:
+        - Health
+      summary: Get service liveness
+      description: Does not query dependencies. /health and /health/live are aliases.
+      security: []
+      responses:
+        "200":
+          description: API process is live.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Liveness"
+              example:
+                service: api
+                status: ok
+                timestamp: 2026-03-15T12:00:00.000Z
+  /health/live:
+    get:
+      operationId: getLiveness
+      tags:
+        - Health
+      summary: Check the API process
+      description: Does not query dependencies. /health and /health/live are aliases.
+      security: []
+      responses:
+        "200":
+          description: API process is live.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Liveness"
+              example:
+                service: api
+                status: ok
+                timestamp: 2026-03-15T12:00:00.000Z
+  /health/ready:
+    get:
+      operationId: getReadiness
+      tags:
+        - Health
+      summary: Check PostgreSQL, Redis and shutdown state
+      description: Returns a readiness result after probing PostgreSQL and Redis.
+        Returns unavailable while shutting down.
+      security: []
+      responses:
+        "200":
+          description: Ready for API traffic.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+              example:
+                status: ready
+        "503":
+          description: Dependencies are unavailable or the API is draining.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Readiness"
+              example:
+                status: unavailable
+  /api/v1/docs:
+    get:
+      operationId: getSwaggerUi
+      tags:
+        - Documentation
+      summary: Open the Swagger UI
+      description: Enabled by default in development. Set API_DOCS_ENABLED=true to opt
+        in elsewhere. Locally bundled Swagger UI assets use the current origin.
+      security: []
+      responses:
+        "200":
+          description: Swagger UI page.
+          content:
+            text/html:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /api/v1/openapi.json:
+    get:
+      operationId: getOpenApiDocument
+      tags:
+        - Documentation
+      summary: Read the OpenAPI 3.1 contract
+      description: JSON build artifact of docs/openapi.yaml. Available only when API
+        documentation is enabled.
+      security: []
+      responses:
+        "200":
+          description: OpenAPI document.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - openapi
+                  - info
+                  - paths
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "Use Authorization: Bearer <access-token>. Each authenticated
+        request checks the current account authentication version."
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: argus_refresh_token
+      description: HttpOnly refresh cookie, scoped to /api/v1/auth. Let the browser
+        manage it.
+    googleChallenge:
+      type: apiKey
+      in: cookie
+      name: __Host-argus_google_challenge
+      description: Production Google challenge cookie. The development name is
+        argus_google_challenge.
+  parameters:
+    Origin:
+      name: Origin
+      in: header
+      required: true
+      description: Browser-supplied Origin must exactly match FRONTEND_ORIGIN. The
+        browser controls the header.
+      schema:
+        type: string
+        format: uri
+    PreflightMethod:
+      name: Access-Control-Request-Method
+      in: header
+      required: false
+      description: Method a browser plans to send after preflight.
+      schema:
+        type: string
+        example: POST
+    MonitorId:
+      name: monitorId
+      in: path
+      required: true
+      description: UUID of the monitor.
+      schema:
+        $ref: "#/components/schemas/MonitorId"
+    NotificationId:
+      name: notificationId
+      in: path
+      required: true
+      description: UUID of the notification.
+      schema:
+        $ref: "#/components/schemas/NotificationId"
+    MonitorListLimit:
+      name: limit
+      in: query
+      required: false
+      description: Number of monitors to return. Defaults to 20 and supports 1–100.
+      schema:
+        $ref: "#/components/schemas/MonitorListLimit"
+    MonitorListOffset:
+      name: offset
+      in: query
+      required: false
+      description: Skip this many monitors. Defaults to zero.
+      schema:
+        $ref: "#/components/schemas/MonitorListOffset"
+    FilterMonitorId:
+      name: monitor_id
+      in: query
+      required: false
+      description: Restrict to the given monitor UUID.
+      schema:
+        $ref: "#/components/schemas/HistoryFilterId"
+    FilterIncidentId:
+      name: incident_id
+      in: query
+      required: false
+      description: Restrict to the given incident UUID.
+      schema:
+        $ref: "#/components/schemas/HistoryFilterId"
+    From:
+      name: from
+      in: query
+      required: false
+      description: Inclusive timestamp. Supply Z or a numeric UTC offset and up to six
+        fractional digits. Defaults to 24 hours before to.
+      schema:
+        $ref: "#/components/schemas/HistoryTimestamp"
+    To:
+      name: to
+      in: query
+      required: false
+      description: Exclusive timestamp. Supply Z or a numeric UTC offset and up to six
+        fractional digits. Defaults to the current time.
+      schema:
+        $ref: "#/components/schemas/HistoryTimestamp"
+    HistoryLimit:
+      name: limit
+      in: query
+      required: false
+      description: Number of entries per page, from 1 to 100. Defaults to 20.
+        Subsequent pages inherit the original limit.
+      schema:
+        $ref: "#/components/schemas/HistoryLimit"
+    Cursor:
+      name: cursor
+      in: query
+      required: false
+      description: Opaque next_cursor from the previous page for this owner and
+        history type. Use it unchanged. Supplied filters and limit must match
+        the original request.
+      schema:
+        $ref: "#/components/schemas/HistoryCursor"
+    Success:
+      name: is_success
+      in: query
+      required: false
+      description: Filter successful or failed checks using true or false.
+      schema:
+        $ref: "#/components/schemas/CheckSuccessFilter"
+    StatusCode:
+      name: status_code
+      in: query
+      required: false
+      description: Filter by a specific HTTP response status, from 100 to 599.
+      schema:
+        $ref: "#/components/schemas/HttpStatusFilter"
+    ErrorType:
+      name: error_type
+      in: query
+      required: false
+      description: Filter by monitoring error category.
+      schema:
+        $ref: "#/components/schemas/CheckErrorType"
+    NotificationStatus:
+      name: status
+      in: query
+      required: false
+      description: Filter by notification status. SENT records provider acceptance.
+      schema:
+        $ref: "#/components/schemas/NotificationStatus"
+    NotificationEvent:
+      name: event_type
+      in: query
+      required: false
+      description: Filter the incident transition.
+      schema:
+        $ref: "#/components/schemas/NotificationEvent"
+    NotificationChannel:
+      name: channel
+      in: query
+      required: false
+      description: Filter the delivery channel.
+      schema:
+        $ref: "#/components/schemas/NotificationChannel"
+    AnalyticsRange:
+      name: range
+      in: query
+      required: false
+      description: Rolling time range. Defaults to 24h.
+      schema:
+        $ref: "#/components/schemas/AnalyticsRange"
+    AnalyticsBucket:
+      name: bucket
+      in: query
+      required: false
+      description: Optional bucket size. Defaults are 5m for 1h, 1h for 24h and 7d,
+        and 1d for 30d. Select a size that creates at most 720 requested
+        buckets. Archive overlap uses daily buckets.
+      schema:
+        $ref: "#/components/schemas/AnalyticsBucket"
+    DashboardRange:
+      name: range
+      in: query
+      required: false
+      description: Rolling range. Defaults to 24h. Uses hourly buckets for 24h and 7d
+        and daily for 30d, with daily buckets if the range intersects the
+        archive.
+      schema:
+        $ref: "#/components/schemas/DashboardRange"
+  responses:
+    InvalidBody:
+      description: Malformed JSON or a failed body validation. Validation failures
+        include sanitized details.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: invalid_request_body
+              details:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ValidationDetail"
+            additionalProperties: false
+          example:
+            error: invalid_request_body
+    InvalidSignup:
+      description: Invalid body, or an invalid, expired, superseded, or already-used
+        signup code.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - invalid_request_body
+                  - invalid_signup_otp
+              details:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ValidationDetail"
+            additionalProperties: false
+          example:
+            error: invalid_request_body
+    InvalidReset:
+      description: Invalid body, or an invalid, expired, superseded, exhausted, or
+        already-used reset code.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - invalid_request_body
+                  - invalid_password_reset
+              details:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ValidationDetail"
+            additionalProperties: false
+          example:
+            error: invalid_request_body
+    InvalidParams:
+      description: Invalid path parameter or malformed encoded path.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: invalid_request_params
+              details:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ValidationDetail"
+            additionalProperties: false
+          example:
+            error: invalid_request_params
+    InvalidQuery:
+      description: Invalid query parameter, range, or cursor.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: invalid_request_query
+              details:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ValidationDetail"
+            additionalProperties: false
+          example:
+            error: invalid_request_query
+    InvalidParamsOrQuery:
+      description: Invalid path parameter, query parameter, range, or cursor.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - invalid_request_params
+                  - invalid_request_query
+              details:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ValidationDetail"
+            additionalProperties: false
+          example:
+            error: invalid_request_params
+    InvalidBodyOrParams:
+      description: Invalid body or path parameter.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - invalid_request_body
+                  - invalid_request_params
+              details:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ValidationDetail"
+            additionalProperties: false
+          example:
+            error: invalid_request_body
+    Unauthorized:
+      description: Bearer access token is missing, invalid, expired or invalidated.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            const: Bearer
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: unauthorized
+            additionalProperties: false
+          example:
+            error: unauthorized
+    InvalidCredentials:
+      description: Email or password was rejected.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+              - message
+            properties:
+              error:
+                type: string
+                const: invalid_credentials
+              message:
+                type: string
+                const: Invalid email or password.
+            additionalProperties: false
+    InvalidGoogle:
+      description: Challenge cookie is missing, invalid, expired or consumed, or the
+        Google credential fails verification.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - invalid_google_challenge
+                  - invalid_google_credential
+            additionalProperties: false
+          example:
+            error: invalid_google_challenge
+    InvalidRefresh:
+      description: The refresh cookie is missing or invalid, or the refresh session
+        has expired or been revoked. The cookie is cleared.
+      headers:
+        Set-Cookie:
+          description: Clears the refresh-token cookie.
+          schema:
+            type: string
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: invalid_refresh_token
+            additionalProperties: false
+          example:
+            error: invalid_refresh_token
+    OriginRejected:
+      description: The request needs one Origin header matching the configured
+        frontend origin.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: origin_not_allowed
+            additionalProperties: false
+          example:
+            error: origin_not_allowed
+    MonitorNotFound:
+      description: Monitor is missing, soft deleted for this operation, or owned by
+        another user.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: monitor_not_found
+            additionalProperties: false
+          example:
+            error: monitor_not_found
+    NotificationNotFound:
+      description: Notification is missing or belongs to another user.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: notification_not_found
+            additionalProperties: false
+          example:
+            error: notification_not_found
+    NotFound:
+      description: The documentation endpoint is disabled, or the API route does not exist.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: not_found
+            additionalProperties: false
+          example:
+            error: not_found
+    AccountConflict:
+      description: An account already exists for the email.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: account_already_exists
+            additionalProperties: false
+          example:
+            error: account_already_exists
+    MonitorLimit:
+      description: The per-user monitor limit was reached.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+              - limit
+            properties:
+              error:
+                type: string
+                const: monitor_limit_reached
+              limit:
+                type: integer
+                minimum: 1
+            additionalProperties: false
+    BodyTooLarge:
+      description: JSON body exceeds the Express parser limit of 100 KiB. A reverse
+        proxy can reject the request separately.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: request_body_too_large
+            additionalProperties: false
+          example:
+            error: request_body_too_large
+    UnsupportedEncoding:
+      description: Unsupported request encoding or character set.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: unsupported_request_encoding
+            additionalProperties: false
+          example:
+            error: unsupported_request_encoding
+    UnsupportedAuthContent:
+      description: Cookie-based authentication requires Content-Type application/json.
+        Unsupported encoding is also rejected.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - unsupported_content_type
+                  - unsupported_request_encoding
+            additionalProperties: false
+          example:
+            error: unsupported_content_type
+    RawHistoryUnavailable:
+      description: The requested start is before the UTC archive cutoff. Analytics can
+        read daily aggregates for this period.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+              - available_from
+            properties:
+              error:
+                type: string
+                const: raw_history_unavailable
+              available_from:
+                $ref: "#/components/schemas/Timestamp"
+            additionalProperties: false
+    RateLimited:
+      description: Request limit or resend cooldown reached. Retry after the specified
+        number of seconds.
+      headers:
+        Retry-After:
+          description: Positive whole seconds to wait when a rate-limit window applies.
+            Signup OTP attempt exhaustion does not include this header.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: rate_limit_exceeded
+            additionalProperties: false
+          example:
+            error: rate_limit_exceeded
+    SignupRateLimited:
+      description: Request limit reached or signup OTP attempts exhausted. Start a
+        fresh challenge after exhaustion.
+      headers:
+        Retry-After:
+          description: Positive whole seconds to wait when a rate-limit window applies.
+            Signup OTP attempt exhaustion does not include this header.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - rate_limit_exceeded
+                  - signup_otp_attempts_exhausted
+            additionalProperties: false
+          example:
+            error: rate_limit_exceeded
+    ServiceUnavailable:
+      description: The API is shutting down.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: service_unavailable
+            additionalProperties: false
+          example:
+            error: service_unavailable
+    RateLimitUnavailable:
+      description: The API is shutting down or Redis rate limiting is unavailable.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - service_unavailable
+                  - rate_limit_unavailable
+            additionalProperties: false
+          example:
+            error: service_unavailable
+    SignupUnavailable:
+      description: Signup is unavailable, rate-limit storage is unavailable, or the
+        API is shutting down. A disabled delivery provider can prevent OTP
+        issuance.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - signup_unavailable
+                  - rate_limit_unavailable
+                  - service_unavailable
+            additionalProperties: false
+          example:
+            error: signup_unavailable
+    GoogleUnavailable:
+      description: Google challenge storage or rate limiting is unavailable, or the
+        API is shutting down.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                enum:
+                  - google_auth_unavailable
+                  - rate_limit_unavailable
+                  - service_unavailable
+            additionalProperties: false
+          example:
+            error: google_auth_unavailable
+    InternalError:
+      description: Unexpected API error. Use X-Request-ID to correlate it with server logs.
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - error
+            properties:
+              error:
+                type: string
+                const: internal_server_error
+            additionalProperties: false
+          example:
+            error: internal_server_error
+  schemas:
+    Timestamp:
+      type: string
+      format: date-time
+      description: UTC ISO 8601 response timestamp.
+    ValidationDetail:
+      type: object
+      required:
+        - field
+        - code
+      additionalProperties: false
+      properties:
+        field:
+          anyOf:
+            - type: string
+            - type: "null"
+        code:
+          type: string
+    User:
+      type: object
+      required:
+        - id
+        - name
+        - email
+        - email_verified_at
+        - avatar_url
+        - created_at
+        - updated_at
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        email_verified_at:
+          anyOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        avatar_url:
+          anyOf:
+            - type: string
+            - type: "null"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        updated_at:
+          $ref: "#/components/schemas/Timestamp"
+    OtpChallenge:
+      type: object
+      required:
+        - challengeId
+        - expiresInSeconds
+        - resendCooldownSeconds
+      additionalProperties: false
+      properties:
+        challengeId:
+          type: string
+          format: uuid
+        expiresInSeconds:
+          type: integer
+          const: 600
+        resendCooldownSeconds:
+          type: integer
+          const: 60
+    GoogleNonce:
+      type: object
+      required:
+        - nonce
+      additionalProperties: false
+      properties:
+        nonce:
+          type: string
+          minLength: 43
+          maxLength: 43
+          description: Place this nonce into the Google Identity Services request.
+    LoginResult:
+      type: object
+      required:
+        - accessToken
+        - user
+      additionalProperties: false
+      properties:
+        accessToken:
+          type: string
+          description: Short-lived Bearer access token. Keep it in memory.
+        user:
+          $ref: "#/components/schemas/User"
+    RefreshResult:
+      type: object
+      required:
+        - accessToken
+      additionalProperties: false
+      properties:
+        accessToken:
+          type: string
+          description: Short-lived Bearer access token. Keep it in memory.
+    MonitorState:
+      type: object
+      required:
+        - monitor_id
+        - status
+        - consecutive_failures
+        - consecutive_successes
+        - last_response_time_ms
+        - last_status_code
+        - last_processed_at
+        - last_checked_at
+        - updated_at
+      additionalProperties: false
+      properties:
+        monitor_id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum:
+            - UNKNOWN
+            - UP
+            - SUSPECT
+            - DOWN
+        consecutive_failures:
+          type: integer
+          minimum: 0
+        consecutive_successes:
+          type: integer
+          minimum: 0
+        last_response_time_ms:
+          anyOf:
+            - type: integer
+              minimum: 0
+            - type: "null"
+        last_status_code:
+          anyOf:
+            - type: integer
+              minimum: 100
+              maximum: 599
+            - type: "null"
+        last_processed_at:
+          anyOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        last_checked_at:
+          anyOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        updated_at:
+          $ref: "#/components/schemas/Timestamp"
+    Monitor:
+      type: object
+      required:
+        - id
+        - user_id
+        - name
+        - url
+        - method
+        - interval_seconds
+        - timeout_ms
+        - expected_status
+        - failure_threshold
+        - recovery_threshold
+        - is_active
+        - next_check_at
+        - created_at
+        - updated_at
+        - state
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        url:
+          type: string
+          format: uri
+        method:
+          type: string
+          enum:
+            - GET
+            - HEAD
+        interval_seconds:
+          type: integer
+        timeout_ms:
+          type: integer
+        expected_status:
+          type: integer
+          minimum: 100
+          maximum: 599
+        failure_threshold:
+          type: integer
+        recovery_threshold:
+          type: integer
+        is_active:
+          type: boolean
+        next_check_at:
+          $ref: "#/components/schemas/Timestamp"
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        updated_at:
+          $ref: "#/components/schemas/Timestamp"
+        state:
+          anyOf:
+            - $ref: "#/components/schemas/MonitorState"
+            - type: "null"
+    MonitorPage:
+      type: object
+      required:
+        - items
+        - limit
+        - offset
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Monitor"
+        limit:
+          type: integer
+        offset:
+          type: integer
+          minimum: 0
+    Check:
+      type: object
+      required:
+        - id
+        - monitor_id
+        - monitor_name
+        - scheduled_at
+        - started_at
+        - completed_at
+        - response_time_ms
+        - status_code
+        - response_size_bytes
+        - is_success
+        - error_type
+        - error_message
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          pattern: ^(0|[1-9][0-9]*)$
+          description: Decimal integer encoded as a string to preserve precision.
+        monitor_id:
+          type: string
+          format: uuid
+        monitor_name:
+          type: string
+        scheduled_at:
+          $ref: "#/components/schemas/Timestamp"
+        started_at:
+          $ref: "#/components/schemas/Timestamp"
+        completed_at:
+          $ref: "#/components/schemas/Timestamp"
+        response_time_ms:
+          anyOf:
+            - type: integer
+              minimum: 0
+            - type: "null"
+        status_code:
+          anyOf:
+            - type: integer
+              minimum: 100
+              maximum: 599
+            - type: "null"
+        response_size_bytes:
+          anyOf:
+            - type: string
+              pattern: ^(0|[1-9][0-9]*)$
+              description: Decimal integer encoded as a string to preserve precision.
+            - type: "null"
+        is_success:
+          type: boolean
+        error_type:
+          anyOf:
+            - $ref: "#/components/schemas/CheckErrorType"
+            - type: "null"
+        error_message:
+          anyOf:
+            - type: string
+            - type: "null"
+    CheckPage:
+      type: object
+      required:
+        - items
+        - next_cursor
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Check"
+        next_cursor:
+          anyOf:
+            - type: string
+            - type: "null"
+          description: Opaque next-page cursor. Null at the end of the result set.
+    Notification:
+      type: object
+      required:
+        - id
+        - incident_id
+        - monitor_id
+        - monitor_name
+        - event_type
+        - channel
+        - status
+        - recipient
+        - attempts
+        - created_at
+        - completed_at
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        incident_id:
+          type: string
+          format: uuid
+        monitor_id:
+          type: string
+          format: uuid
+        monitor_name:
+          type: string
+        event_type:
+          $ref: "#/components/schemas/NotificationEvent"
+        channel:
+          $ref: "#/components/schemas/NotificationChannel"
+        status:
+          $ref: "#/components/schemas/NotificationStatus"
+        recipient:
+          type: string
+          format: email
+        attempts:
+          type: integer
+          minimum: 0
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        sent_at:
+          $ref: "#/components/schemas/Timestamp"
+        completed_at:
+          anyOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        failure_reason:
+          type: string
+    NotificationDetail:
+      type: object
+      required:
+        - id
+        - incident_id
+        - monitor_id
+        - monitor_name
+        - event_type
+        - channel
+        - status
+        - recipient
+        - attempts
+        - created_at
+        - completed_at
+        - delivery_uncertain
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        incident_id:
+          type: string
+          format: uuid
+        monitor_id:
+          type: string
+          format: uuid
+        monitor_name:
+          type: string
+        event_type:
+          $ref: "#/components/schemas/NotificationEvent"
+        channel:
+          $ref: "#/components/schemas/NotificationChannel"
+        status:
+          $ref: "#/components/schemas/NotificationStatus"
+        recipient:
+          type: string
+          format: email
+        attempts:
+          type: integer
+          minimum: 0
+        created_at:
+          $ref: "#/components/schemas/Timestamp"
+        sent_at:
+          $ref: "#/components/schemas/Timestamp"
+        completed_at:
+          anyOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        failure_reason:
+          type: string
+        delivery_uncertain:
+          type: boolean
+    NotificationPage:
+      type: object
+      required:
+        - items
+        - next_cursor
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Notification"
+        next_cursor:
+          anyOf:
+            - type: string
+            - type: "null"
+          description: Opaque next-page cursor. Null at the end of the result set.
+    MonitorAnalyticsSummary:
+      type: object
+      required:
+        - total_checks
+        - successful_checks
+        - failed_checks
+        - uptime_percentage
+        - avg_response_time_ms
+        - p95_response_time_ms
+        - latency_sample_count
+        - min_response_time_ms
+        - max_response_time_ms
+        - p50_response_time_ms
+        - p99_response_time_ms
+      additionalProperties: false
+      properties:
+        total_checks:
+          type: integer
+          minimum: 0
+        successful_checks:
+          type: integer
+          minimum: 0
+        failed_checks:
+          type: integer
+          minimum: 0
+        uptime_percentage:
+          anyOf:
+            - type: number
+              minimum: 0
+              maximum: 100
+            - type: "null"
+        avg_response_time_ms:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: "null"
+        p95_response_time_ms:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: "null"
+        latency_sample_count:
+          type: integer
+          minimum: 0
+        min_response_time_ms:
+          anyOf:
+            - type: integer
+              minimum: 0
+            - type: "null"
+        max_response_time_ms:
+          anyOf:
+            - type: integer
+              minimum: 0
+            - type: "null"
+        p50_response_time_ms:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: "null"
+        p99_response_time_ms:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: "null"
+    MonitorAnalyticsBucket:
+      type: object
+      required:
+        - bucket_start
+        - total_checks
+        - successful_checks
+        - failed_checks
+        - uptime_percentage
+        - avg_response_time_ms
+        - p95_response_time_ms
+      additionalProperties: false
+      properties:
+        bucket_start:
+          $ref: "#/components/schemas/Timestamp"
+        total_checks:
+          type: integer
+          minimum: 0
+        successful_checks:
+          type: integer
+          minimum: 0
+        failed_checks:
+          type: integer
+          minimum: 0
+        uptime_percentage:
+          anyOf:
+            - type: number
+              minimum: 0
+              maximum: 100
+            - type: "null"
+        avg_response_time_ms:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: "null"
+        p95_response_time_ms:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: "null"
+    StatusDistributionItem:
+      type: object
+      required:
+        - status_code
+        - count
+      additionalProperties: false
+      properties:
+        status_code:
+          anyOf:
+            - type: integer
+              minimum: 100
+              maximum: 599
+            - type: "null"
+        count:
+          type: integer
+          minimum: 0
+    MonitorAnalytics:
+      type: object
+      required:
+        - monitor_id
+        - range
+        - bucket
+        - from
+        - to
+        - raw_available_from
+        - summary
+        - status_code_distribution
+        - time_series
+      additionalProperties: false
+      properties:
+        monitor_id:
+          type: string
+          format: uuid
+        range:
+          $ref: "#/components/schemas/AnalyticsRange"
+        bucket:
+          $ref: "#/components/schemas/AnalyticsBucket"
+        from:
+          $ref: "#/components/schemas/Timestamp"
+        to:
+          $ref: "#/components/schemas/Timestamp"
+        raw_available_from:
+          anyOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        summary:
+          $ref: "#/components/schemas/MonitorAnalyticsSummary"
+        status_code_distribution:
+          anyOf:
+            - type: array
+              items:
+                $ref: "#/components/schemas/StatusDistributionItem"
+            - type: "null"
+        time_series:
+          type: array
+          items:
+            $ref: "#/components/schemas/MonitorAnalyticsBucket"
+    DashboardMonitorSummary:
+      type: object
+      required:
+        - total_monitors
+        - active_monitors
+        - paused_monitors
+        - up_monitors
+        - down_monitors
+        - suspect_monitors
+        - unknown_monitors
+      additionalProperties: false
+      properties:
+        total_monitors:
+          type: integer
+          minimum: 0
+        active_monitors:
+          type: integer
+          minimum: 0
+        paused_monitors:
+          type: integer
+          minimum: 0
+        up_monitors:
+          type: integer
+          minimum: 0
+        down_monitors:
+          type: integer
+          minimum: 0
+        suspect_monitors:
+          type: integer
+          minimum: 0
+        unknown_monitors:
+          type: integer
+          minimum: 0
+    DashboardCheckSummary:
+      type: object
+      required:
+        - total_checks
+        - successful_checks
+        - failed_checks
+        - uptime_percentage
+        - avg_response_time_ms
+        - p95_response_time_ms
+        - latency_sample_count
+      additionalProperties: false
+      properties:
+        total_checks:
+          type: integer
+          minimum: 0
+        successful_checks:
+          type: integer
+          minimum: 0
+        failed_checks:
+          type: integer
+          minimum: 0
+        uptime_percentage:
+          anyOf:
+            - type: number
+              minimum: 0
+              maximum: 100
+            - type: "null"
+        avg_response_time_ms:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: "null"
+        p95_response_time_ms:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: "null"
+        latency_sample_count:
+          type: integer
+          minimum: 0
+    DashboardIncidentSummary:
+      type: object
+      required:
+        - open_incidents
+        - opened_incidents
+        - recovered_incidents
+      additionalProperties: false
+      properties:
+        open_incidents:
+          type: integer
+          minimum: 0
+        opened_incidents:
+          type: integer
+          minimum: 0
+        recovered_incidents:
+          type: integer
+          minimum: 0
+    DashboardIncident:
+      type: object
+      required:
+        - id
+        - monitor_id
+        - monitor_name
+        - started_at
+        - detected_at
+        - resolved_at
+        - status
+        - failure_reason
+        - resolution_reason
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+          format: uuid
+        monitor_id:
+          type: string
+          format: uuid
+        monitor_name:
+          type: string
+        started_at:
+          $ref: "#/components/schemas/Timestamp"
+        detected_at:
+          $ref: "#/components/schemas/Timestamp"
+        resolved_at:
+          anyOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        status:
+          type: string
+          enum:
+            - OPEN
+            - CLOSED
+        failure_reason:
+          anyOf:
+            - $ref: "#/components/schemas/CheckErrorType"
+            - type: string
+              const: UNKNOWN
+        resolution_reason:
+          anyOf:
+            - type: string
+              enum:
+                - RECOVERED
+                - CONFIGURATION_CHANGED
+                - MONITOR_RESUMED
+                - MONITOR_DELETED
+            - type: "null"
+    AttentionMonitor:
+      type: object
+      required:
+        - monitor_id
+        - monitor_name
+        - status
+        - last_checked_at
+        - last_response_time_ms
+        - last_status_code
+      additionalProperties: false
+      properties:
+        monitor_id:
+          type: string
+          format: uuid
+        monitor_name:
+          type: string
+        status:
+          type: string
+          enum:
+            - DOWN
+            - SUSPECT
+            - UNKNOWN
+        last_checked_at:
+          anyOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        last_response_time_ms:
+          anyOf:
+            - type: integer
+              minimum: 0
+            - type: "null"
+        last_status_code:
+          anyOf:
+            - type: integer
+              minimum: 100
+              maximum: 599
+            - type: "null"
+    DashboardBucket:
+      type: object
+      required:
+        - bucket_start
+        - total_checks
+        - successful_checks
+        - failed_checks
+        - uptime_percentage
+        - avg_response_time_ms
+      additionalProperties: false
+      properties:
+        bucket_start:
+          $ref: "#/components/schemas/Timestamp"
+        total_checks:
+          type: integer
+          minimum: 0
+        successful_checks:
+          type: integer
+          minimum: 0
+        failed_checks:
+          type: integer
+          minimum: 0
+        uptime_percentage:
+          anyOf:
+            - type: number
+              minimum: 0
+              maximum: 100
+            - type: "null"
+        avg_response_time_ms:
+          anyOf:
+            - type: number
+              minimum: 0
+            - type: "null"
+    DashboardOverview:
+      type: object
+      required:
+        - range
+        - bucket
+        - from
+        - to
+        - raw_available_from
+        - monitor_summary
+        - check_summary
+        - incident_summary
+        - recent_incidents
+        - monitors_requiring_attention
+        - time_series
+      additionalProperties: false
+      properties:
+        range:
+          $ref: "#/components/schemas/DashboardRange"
+        bucket:
+          type: string
+          enum:
+            - 1h
+            - 1d
+        from:
+          $ref: "#/components/schemas/Timestamp"
+        to:
+          $ref: "#/components/schemas/Timestamp"
+        raw_available_from:
+          anyOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        monitor_summary:
+          $ref: "#/components/schemas/DashboardMonitorSummary"
+        check_summary:
+          $ref: "#/components/schemas/DashboardCheckSummary"
+        incident_summary:
+          $ref: "#/components/schemas/DashboardIncidentSummary"
+        recent_incidents:
+          type: array
+          items:
+            $ref: "#/components/schemas/DashboardIncident"
+        monitors_requiring_attention:
+          type: array
+          items:
+            $ref: "#/components/schemas/AttentionMonitor"
+        time_series:
+          type: array
+          items:
+            $ref: "#/components/schemas/DashboardBucket"
+    Liveness:
+      type: object
+      required:
+        - service
+        - status
+        - timestamp
+      additionalProperties: false
+      properties:
+        service:
+          type: string
+          const: api
+        status:
+          type: string
+          const: ok
+        timestamp:
+          $ref: "#/components/schemas/Timestamp"
+    Readiness:
+      type: object
+      required:
+        - status
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+            - ready
+            - unavailable
+    EmailRequest:
+      type: object
+      properties:
+        email:
+          format: email
+          description: Whitespace is trimmed and the address is lowercased before
+            validation. The normalized address is limited to 255 characters.
+          type: string
+          maxLength: 255
+      required:
+        - email
+      additionalProperties: false
+    SignupRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          description: 1 to 100 Unicode characters after trimming.
+        email:
+          format: email
+          description: Whitespace is trimmed and the address is lowercased before
+            validation. The normalized address is limited to 255 characters.
+          type: string
+          maxLength: 255
+        password:
+          type: string
+          minLength: 15
+          maxLength: 128
+          format: password
+        challengeId:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+        otp:
+          type: string
+          minLength: 6
+          maxLength: 6
+          pattern: ^[0-9]{6}$
+      required:
+        - name
+        - email
+        - password
+        - challengeId
+        - otp
+      additionalProperties: false
+    LoginRequest:
+      type: object
+      properties:
+        email:
+          format: email
+          description: Whitespace is trimmed and the address is lowercased before
+            validation. The normalized address is limited to 255 characters.
+          type: string
+          maxLength: 255
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+          format: password
+      required:
+        - email
+        - password
+      additionalProperties: false
+    ResetPasswordRequest:
+      type: object
+      properties:
+        email:
+          format: email
+          description: Whitespace is trimmed and the address is lowercased before
+            validation. The normalized address is limited to 255 characters.
+          type: string
+          maxLength: 255
+        challengeId:
+          type: string
+          format: uuid
+          pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+        otp:
+          type: string
+          minLength: 6
+          maxLength: 6
+          pattern: ^[0-9]{6}$
+        newPassword:
+          type: string
+          minLength: 15
+          maxLength: 128
+          format: password
+      required:
+        - email
+        - challengeId
+        - otp
+        - newPassword
+      additionalProperties: false
+    GoogleCredentialRequest:
+      type: object
+      properties:
+        credential:
+          type: string
+          minLength: 1
+      required:
+        - credential
+      additionalProperties: false
+    EmptyRequest:
+      default: {}
+      type: object
+      properties: {}
+      additionalProperties: false
+    CreateMonitorRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: 1 to 100 Unicode characters after trimming, without NUL characters.
+        url:
+          type: string
+          maxLength: 2048
+          description: Absolute HTTP or HTTPS URL without credentials, a fragment,
+            whitespace, control characters or malformed percent escapes.
+        method:
+          default: GET
+          type: string
+          enum:
+            - GET
+            - HEAD
+        interval_seconds:
+          default: 60
+          type: integer
+          minimum: 30
+          maximum: 86400
+        timeout_ms:
+          default: 5000
+          type: integer
+          minimum: 100
+          maximum: 15000
+        expected_status:
+          default: 200
+          type: integer
+          minimum: 100
+          maximum: 599
+        failure_threshold:
+          default: 3
+          type: integer
+          minimum: 1
+          maximum: 20
+        recovery_threshold:
+          default: 2
+          type: integer
+          minimum: 1
+          maximum: 20
+        is_active:
+          default: true
+          type: boolean
+      required:
+        - name
+        - url
+      additionalProperties: false
+    UpdateMonitorRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          description: 1 to 100 Unicode characters after trimming, without NUL characters.
+        url:
+          type: string
+          maxLength: 2048
+          description: Absolute HTTP or HTTPS URL without credentials, a fragment,
+            whitespace, control characters or malformed percent escapes.
+        method:
+          type: string
+          enum:
+            - GET
+            - HEAD
+        interval_seconds:
+          type: integer
+          minimum: 30
+          maximum: 86400
+        timeout_ms:
+          type: integer
+          minimum: 100
+          maximum: 15000
+        expected_status:
+          type: integer
+          minimum: 100
+          maximum: 599
+        failure_threshold:
+          type: integer
+          minimum: 1
+          maximum: 20
+        recovery_threshold:
+          type: integer
+          minimum: 1
+          maximum: 20
+      additionalProperties: false
+      minProperties: 1
+    MonitorId:
+      type: string
+      format: uuid
+      pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+    NotificationId:
+      type: string
+      format: uuid
+      pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+    HistoryFilterId:
+      type: string
+      format: uuid
+      pattern: ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$
+    MonitorListLimit:
+      default: 20
+      type: integer
+      minimum: 1
+      maximum: 100
+    MonitorListOffset:
+      default: 0
+      type: integer
+      minimum: 0
+      maximum: 9007199254740991
+    HistoryLimit:
+      type: integer
+      minimum: 1
+      maximum: 100
+    HistoryTimestamp:
+      type: string
+      format: date-time
+      pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z|([+-](?:[01]\d|2[0-3]):[0-5]\d)))$
+    HistoryCursor:
+      type: string
+      maxLength: 2048
+      pattern: ^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]{43}$
+    CheckSuccessFilter:
+      type: string
+      enum:
+        - "true"
+        - "false"
+    HttpStatusFilter:
+      type: integer
+      minimum: 100
+      maximum: 599
+    CheckErrorType:
+      type: string
+      enum:
+        - TIMEOUT
+        - DNS_ERROR
+        - CONNECTION_ERROR
+        - TLS_ERROR
+        - UNEXPECTED_STATUS
+        - RESPONSE_TOO_LARGE
+        - NETWORK_ERROR
+    NotificationStatus:
+      type: string
+      enum:
+        - PENDING
+        - SENT
+        - FAILED
+        - SUPPRESSED
+        - UNKNOWN
+    NotificationEvent:
+      type: string
+      enum:
+        - OPENED
+        - RESOLVED
+    NotificationChannel:
+      type: string
+      enum:
+        - EMAIL
+    AnalyticsRange:
+      default: 24h
+      type: string
+      enum:
+        - 1h
+        - 24h
+        - 7d
+        - 30d
+    AnalyticsBucket:
+      type: string
+      enum:
+        - 1m
+        - 5m
+        - 15m
+        - 30m
+        - 1h
+        - 6h
+        - 12h
+        - 1d
+    DashboardRange:
+      default: 24h
+      type: string
+      enum:
+        - 24h
+        - 7d
+        - 30d

@@ -26,6 +26,7 @@ const envSchema = z.object({
     .transform(Number)
     .pipe(z.number().int().min(1).max(2_147_483_647))
     .default(1000),
+  SCHEDULER_RUN_RETENTION: z.enum(["true", "false"]).default("true").transform((value) => value === "true"),
   SCHEDULER_BATCH_SIZE: z.string()
     .regex(/^\d+$/, "Expected a decimal batch size")
     .transform(Number)

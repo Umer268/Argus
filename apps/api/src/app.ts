@@ -5,6 +5,7 @@ import { env } from "./config/env.js";
 import { createErrorMiddleware } from "./middleware/error.middleware.js";
 import { createRequestLogger } from "./middleware/request-log.middleware.js";
 import { createAuthRoutes } from "./modules/auth/auth.routes.js";
+import { createDocsRoutes } from "./modules/docs/docs.routes.js";
 import { createDashboardRoutes } from "./modules/dashboard/dashboard.routes.js";
 import { createHealthRoutes } from "./modules/health/health.routes.js";
 import { createMonitorCheckHistoryRoutes } from "./modules/monitor-check-history/monitor-check-history.routes.js";
@@ -47,6 +48,7 @@ export function createApp(
     allowedHeaders: ["Content-Type", "Authorization"],
     exposedHeaders: ["X-Request-ID", "Retry-After"],
   }));
+  if (env.API_DOCS_ENABLED) app.use("/api/v1", createDocsRoutes());
   app.use("/api/v1/dashboard", createDashboardRoutes(db));
   app.use("/api/v1", createMonitorCheckHistoryRoutes(db));
   app.use("/api/v1/monitors", createMonitorRoutes(db));

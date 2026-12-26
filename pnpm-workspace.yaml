@@ -3,6 +3,7 @@ packages:
   - "packages/*"
 virtualStoreDir: '${ARGUS_PNPM_VIRTUAL_STORE_DIR:-node_modules/.pnpm}'
 allowBuilds:
+  '@scarf/scarf': false
   argon2: true
   esbuild: false
   msgpackr-extract: false

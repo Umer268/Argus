@@ -16,7 +16,7 @@ const pool = createDatabasePool(env.DATABASE_URL, {
 });
 const shutdown = new AbortController();
 const { signal } = shutdown;
-const retention = createRetentionTask();
+const retention = env.SCHEDULER_RUN_RETENTION ? createRetentionTask() : undefined;
 
 function requestShutdown(receivedSignal: NodeJS.Signals): void {
   if (signal.aborted) return;
@@ -37,7 +37,8 @@ logger.info("Scheduler started", {
   batchSize: env.SCHEDULER_BATCH_SIZE,
 });
 
-const dailyRetention = runDailyRetention((now) => retention.run({ now, signal }), signal, logRetentionFailure);
+const dailyRetention = retention &&
+  runDailyRetention((now) => retention.run({ now, signal }), signal, logRetentionFailure);
 
 try {
   while (!signal.aborted) {
@@ -65,7 +66,7 @@ try {
   try {
     await dailyRetention;
   } finally {
-    const connections = await Promise.allSettled([pool.end(), retention.close()]);
+    const connections = await Promise.allSettled([pool.end(), retention?.close()]);
     if (connections.some(({ status }) => status === "rejected")) {
       logger.error("PostgreSQL pool shutdown failed.");
       process.exitCode = 1;

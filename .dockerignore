@@ -8,3 +8,10 @@
 **/dist
 **/coverage
 **/*.log
+benchmarks/
+deploy/
+docs/*
+!docs/openapi.yaml
+**/tests/
+**/tsconfig.test.json
+**/vitest*.ts

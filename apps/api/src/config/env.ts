@@ -35,6 +35,7 @@ const envSchema = z.object({
     .transform(Number)
     .pipe(z.number().int().min(1).max(65_535))
     .default(3000),
+  API_DOCS_ENABLED: z.enum(["true", "false"]).transform((value) => value === "true").optional(),
   API_HOST: z.string().trim().refine((value) => isIP(value) !== 0, "Expected an IP address.").optional(),
   TRUST_PROXY_CIDRS: z.string().transform((value) => value.trim() ? value.split(",").map((entry) => entry.trim()) : [])
     .refine((value) => value.every(isTrustedProxy), "Expected a comma-separated list of proxy IP addresses or CIDRs.")
@@ -106,6 +107,7 @@ if (!result.success) {
 
 export const env = {
   ...result.data,
+  API_DOCS_ENABLED: result.data.API_DOCS_ENABLED ?? result.data.NODE_ENV === "development",
   API_HOST: result.data.API_HOST ?? (result.data.NODE_ENV === "production" ? "127.0.0.1" : "::"),
   REDIS_URL: result.data.REDIS_URL ?? "redis://127.0.0.1:6379",
 };

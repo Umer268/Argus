@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { emailVerificationCodePattern } from "./email-verification/email-verification.otp.js";
 
-export const emailSchema = z.string().trim().toLowerCase().max(255).pipe(z.email());
+export const emailSchema = z.string().trim().toLowerCase().max(255).pipe(z.email()).meta({
+  format: "email",
+  description: "Whitespace is trimmed and the address is lowercased before validation. The normalized address is limited to 255 characters.",
+});
 
 function characterLength(minimum: number, maximum: number) {
   return (value: string, context: z.RefinementCtx): void => {
@@ -14,7 +17,13 @@ function characterLength(minimum: number, maximum: number) {
   };
 }
 
-const passwordPolicy = z.string().superRefine(characterLength(15, 128));
+function passwordSchema(minimum: number, maximum: number) {
+  return z.string().superRefine(characterLength(minimum, maximum)).meta({
+    minLength: minimum, maxLength: maximum, format: "password",
+  });
+}
+
+const passwordPolicy = passwordSchema(15, 128);
 const otpSchema = z.string().length(6).regex(emailVerificationCodePattern);
 
 export const requestSignupOtpSchema = z.strictObject({ email: emailSchema });
@@ -28,7 +37,7 @@ export const resetPasswordSchema = z.strictObject({
 });
 
 export const signupSchema = z.strictObject({
-  name: z.string().trim().superRefine(characterLength(1, 100)),
+  name: z.string().trim().superRefine(characterLength(1, 100)).meta({ description: "1 to 100 Unicode characters after trimming." }),
   email: emailSchema,
   password: passwordPolicy,
   challengeId: z.uuid(),
@@ -37,7 +46,7 @@ export const signupSchema = z.strictObject({
 
 export const loginSchema = z.strictObject({
   email: emailSchema,
-  password: z.string().superRefine(characterLength(1, 128)),
+  password: passwordSchema(1, 128),
 });
 
 export const emptyAuthBodySchema = z.strictObject({}).default({});

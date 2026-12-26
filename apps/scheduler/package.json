@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "files": ["dist"],
   "scripts": {
     "dev": "pnpm --filter @argus/logger --filter @argus/database run build && tsx watch src/index.ts",
     "build": "tsc",

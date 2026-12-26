@@ -7,7 +7,9 @@ export const monitorUrlSchema = z.string().max(2048).refine((value) => {
     !/[\s\p{Cc}\\#]/u.test(value) &&
     !/%(?![0-9a-f]{2})/i.test(value) &&
     URL.canParse(value);
-}, { message: "Expected an absolute HTTP or HTTPS URL without credentials or a fragment." });
+}, { message: "Expected an absolute HTTP or HTTPS URL without credentials or a fragment." }).meta({
+  description: "Absolute HTTP or HTTPS URL without credentials, a fragment, whitespace, control characters or malformed percent escapes.",
+});
 
 const monitorConfigFields = {
   name: z.string().trim().min(1).superRefine((value, context) => {
@@ -17,7 +19,7 @@ const monitorConfigFields = {
     if (Array.from(value).length > 100) {
       context.addIssue({ code: "too_big", origin: "string", maximum: 100, inclusive: true });
     }
-  }),
+  }).meta({ description: "1 to 100 Unicode characters after trimming, without NUL characters." }),
   url: monitorUrlSchema,
   method: z.enum(["GET", "HEAD"]),
   interval_seconds: z.int().min(30).max(86400),

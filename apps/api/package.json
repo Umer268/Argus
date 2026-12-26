@@ -3,13 +3,18 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "files": [
+    "dist"
+  ],
   "scripts": {
-    "dev": "pnpm --filter @argus/logger --filter @argus/database --filter @argus/email run build && tsx watch src/index.ts",
-    "build": "tsc",
+    "dev": "pnpm --filter @argus/logger --filter @argus/database --filter @argus/email run build && node scripts/openapi.mjs --bundle-only && tsx watch src/index.ts",
+    "build": "tsc && node scripts/openapi.mjs",
+    "docs:sync": "tsc && node scripts/openapi.mjs --sync",
+    "docs:check": "tsc && node scripts/openapi.mjs",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test": "pnpm run test:unit && pnpm run test:integration",
-    "test:unit": "vitest run tests/unit",
+    "test:unit": "node scripts/openapi.mjs --bundle-only && vitest run tests/unit",
     "test:integration": "pnpm --filter @argus/logger --filter @argus/database --filter @argus/email --filter @argus/queue run build && vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {
@@ -26,15 +31,18 @@
     "ipaddr.js": "1.9.1",
     "jose": "^6.3.1",
     "redis": "^6.4.0",
+    "swagger-ui-dist": "5.36.0",
     "zod": "^4.0.0"
   },
   "devDependencies": {
+    "@apidevtools/swagger-parser": "12.1.0",
     "@argus/queue": "workspace:*",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.0",
     "@types/supertest": "^7.2.1",
     "node-pg-migrate": "9.0.1",
     "supertest": "^7.3.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "yaml": "2.9.1"
   }
 }

@@ -1,0 +1,25 @@
+# Local verification only. Always combine with compose.production.yml under a disposable project name.
+services:
+  monitor-worker:
+    environment:
+      NODE_OPTIONS: --import=/app/smoke/transport.mjs
+      ARGUS_SMOKE_MOCK: monitor
+    volumes:
+      - ./deploy/smoke/transport.mjs:/app/smoke/transport.mjs:ro
+  notification-worker:
+    environment:
+      NODE_OPTIONS: --import=/app/smoke/transport.mjs
+      ARGUS_SMOKE_MOCK: email
+      EMAIL_DELIVERY_MODE: test
+      RESEND_API_KEY: local-smoke-mock-key
+      RESEND_TEST_RECIPIENT: smoke@example.test
+      EMAIL_FROM: "Argus Smoke <alerts@example.test>"
+    volumes:
+      - ./deploy/smoke/transport.mjs:/app/smoke/transport.mjs:ro
+  api:
+    volumes:
+      - ./deploy/smoke/seed-user.mjs:/app/seed-user.mjs:ro
+
+networks:
+  egress:
+    internal: true
