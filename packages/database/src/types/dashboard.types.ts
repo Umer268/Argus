@@ -1,5 +1,5 @@
 import type { IncidentResolutionReason } from "./incident.types.js";
-import type { MonitorAnalyticsBucket, MonitorAnalyticsCounts } from "./monitor-analytics.types.js";
+import type { AnalyticsCoverage, MonitorAnalyticsBucket, MonitorAnalyticsCounts } from "./monitor-analytics.types.js";
 import type { MonitorCheckErrorType } from "./monitor-check.types.js";
 import type { MonitorStatus } from "./monitor.types.js";
 
@@ -49,7 +49,7 @@ export interface DashboardAttentionMonitor {
 
 export type DashboardTimeBucket = Omit<MonitorAnalyticsBucket, "p95_response_time_ms">;
 
-export interface DashboardOverview {
+export interface DashboardOverview extends AnalyticsCoverage {
   monitor_summary: DashboardMonitorSummary;
   check_summary: DashboardCheckSummary;
   incident_summary: DashboardIncidentSummary;

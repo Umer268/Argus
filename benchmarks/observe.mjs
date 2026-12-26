@@ -61,8 +61,11 @@ export function sampler(db, infra, config, pools, queueSnapshot, onSample) {
         const queryStarted = performance.now();
         const { rows: [pg] } = await db.query(`SELECT count(*)::int AS connections,
           count(*) FILTER (WHERE state = 'active' AND pid <> pg_backend_pid())::int AS active,
+          count(*) FILTER (WHERE state = 'idle')::int AS idle,
+          count(*) FILTER (WHERE wait_event_type = 'Lock')::int AS lockWaiters,
+          count(*) FILTER (WHERE wait_event_type = 'Lock' AND application_name = $2)::int AS schedulerLockWaiters,
           current_setting('max_connections')::int AS max_connections
-          FROM pg_stat_activity WHERE datname = current_database() AND application_name LIKE $1`, [config.id + ":%"]);
+          FROM pg_stat_activity WHERE datname = current_database() AND application_name LIKE $1`, [config.id + ":%", config.id + ":scheduler"]);
         const dbProbeMs = performance.now() - queryStarted;
         const [redisMemory, queue] = await Promise.all([infra.redis.info("memory"), queueSnapshot?.()]);
         const sample = {
@@ -93,7 +96,8 @@ export function sampler(db, infra, config, pools, queueSnapshot, onSample) {
 export async function storage(db) {
   const { rows: [row] } = await db.query(`SELECT pg_database_size(current_database())::float8 AS database_bytes,
     coalesce(sum(pg_total_relation_size(c.oid)) FILTER (WHERE c.relkind = 'r'), 0)::float8 AS schema_bytes,
-    pg_total_relation_size('monitor_checks')::float8 AS check_bytes
+    pg_total_relation_size('monitor_checks')::float8 AS check_bytes,
+    pg_current_wal_insert_lsn()::text AS wal_lsn
     FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE s.nspname = current_schema()`);
   return row;
 }

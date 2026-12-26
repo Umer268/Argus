@@ -8,7 +8,7 @@ import {
   type OutboxEvent,
 } from "@argus/database";
 import { beforeEach, expect, test } from "vitest";
-import { runSchedulerTick } from "../../../scheduler/src/scheduler.service.js";
+import { runSchedulerCycle, runSchedulerTick } from "../../../scheduler/src/scheduler.service.js";
 import { createIntegrationContext } from "./setup.js";
 
 const { db, databaseUrl, schema } = createIntegrationContext();
@@ -160,6 +160,30 @@ test("rolls back outbox insertion across the batch when a later schedule update 
     await db.query("ALTER TABLE monitors DROP CONSTRAINT reject_schedule_update");
   }
   expect(await runSchedulerTick(db, 100)).toBe(2);
+});
+
+test("caps backlog cycles and skips new transactions once interrupted", async () => {
+  for (let i = 0; i < 11; i++) await insertMonitor();
+  expect(await runSchedulerCycle(db, 2)).toBe(8);
+  expect(await runSchedulerCycle(db, 2, AbortSignal.abort())).toBe(0);
+  expect(await outboxEvents()).toHaveLength(8);
+  expect(await runSchedulerCycle(db, 2)).toBe(3);
+  expect(await outboxEvents()).toHaveLength(11);
+});
+
+test("rolls back the batch when a conflicting slot contains different data", async () => {
+  const due = await insertMonitor({ offsetSeconds: -20 });
+  const conflict = await insertMonitor();
+  const scheduledAt = conflict.next_check_at.toISOString();
+  await withTransaction(db, (client) => insertOutboxEvent(client, {
+    event_type: "CHECK_SCHEDULED",
+    deduplication_key: `${conflict.id}:${scheduledAt}`,
+    payload: { monitorId: conflict.id, scheduledAt, configVersion: 2 },
+  }));
+  await expect(runSchedulerTick(db, 100)).rejects.toThrow("different payload");
+  expect(await readMonitor(due.id)).toEqual(due);
+  expect(await readMonitor(conflict.id)).toEqual(conflict);
+  expect(await outboxEvents()).toHaveLength(1);
 });
 
 test("advances the schedule when the slot already has an identical event", async () => {

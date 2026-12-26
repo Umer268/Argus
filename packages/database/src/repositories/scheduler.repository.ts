@@ -32,12 +32,40 @@ export async function findDueMonitorsForUpdate(client: PoolClient, batchSize: nu
   return rows;
 }
 
-/** Advance a monitor the scheduler has already locked. */
-export async function updateNextCheckAt(
-  client: PoolClient,
-  monitorId: string,
-  nextCheckAt: string | Date,
-): Promise<void> {
-  const { rowCount } = await client.query("UPDATE monitors SET next_check_at = $2 WHERE id = $1", [monitorId, nextCheckAt]);
-  if (rowCount !== 1) throw new Error("Failed to advance monitor schedule");
+/** Record selected slots in the outbox and advance their locked monitors on the caller's transaction. */
+export async function persistScheduledBatch(client: PoolClient, monitors: readonly DueMonitor[]): Promise<void> {
+  if (monitors.length === 0) return;
+
+  const slots = monitors.map((monitor) => {
+    // Keep millisecond keys compatible with existing jobs and preserve meaningful microseconds.
+    const scheduledAt = monitor.scheduled_at.replace(/000Z$/, "Z");
+    return {
+      key: `${monitor.id}:${scheduledAt}`,
+      payload: JSON.stringify({ monitorId: monitor.id, scheduledAt, configVersion: monitor.config_version }),
+    };
+  });
+  const events = [slots.map(({ key }) => key), slots.map(({ payload }) => payload)];
+  const inserted = await client.query(
+    `INSERT INTO outbox_events (event_type, deduplication_key, payload)
+     SELECT 'CHECK_SCHEDULED', key, payload FROM unnest($1::text[], $2::jsonb[]) AS slot(key, payload)
+     ON CONFLICT (event_type, deduplication_key) DO NOTHING`,
+    events,
+  );
+  if (inserted.rowCount !== monitors.length) {
+    // A new snapshot can see an event that won the unique-key race during INSERT.
+    const { rows: [conflict] } = await client.query<{ mismatch: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM unnest($1::text[], $2::jsonb[]) AS slot(key, payload)
+         LEFT JOIN outbox_events AS event ON event.event_type = 'CHECK_SCHEDULED' AND event.deduplication_key = slot.key
+         WHERE event.payload IS DISTINCT FROM slot.payload
+       ) AS mismatch`, events,
+    );
+    if (conflict.mismatch) throw new Error("Outbox event identity already exists with a different payload");
+  }
+  const advanced = await client.query(
+    `UPDATE monitors AS monitor SET next_check_at = slot.following_at
+     FROM unnest($1::uuid[], $2::timestamptz[]) AS slot(id, following_at) WHERE monitor.id = slot.id`,
+    [monitors.map(({ id }) => id), monitors.map(({ following_check_at }) => following_check_at)],
+  );
+  if (advanced.rowCount !== monitors.length) throw new Error("Failed to advance monitor schedule");
 }

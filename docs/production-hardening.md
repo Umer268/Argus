@@ -2,6 +2,8 @@
 
 Set `NODE_ENV=production` on each deployed service and run `pnpm db:migrate` from a separate migration job before starting the application. Use a migration database role for schema changes and give runtime roles only the permissions their services require. Inject secrets through the deployment platform and scope Redis credentials to the Argus keyspace and commands. Keep PostgreSQL and Redis on private networks and use TLS when connections leave a trusted host or private transport.
 
+The scheduler runs retention maintenance at startup and daily at midnight UTC. Size its maintenance budget for the check volume before switching installations with a raw-check backlog to the seven-day default. [Retention operations](retention-operations.md)
+
 ## Nginx and API settings
 
 The API binds to loopback by default in production. Set `API_HOST` to the private bind address if Nginx runs in another container. Keep the API port inaccessible from public networks and set `TRUST_PROXY_CIDRS` to the immediate Nginx addresses. Leave this setting blank when no trusted proxy is present. Terminate HTTPS at Nginx and overwrite forwarded headers. Keep the frontend and API same-site with `FRONTEND_ORIGIN` set to the exact HTTPS frontend origin.

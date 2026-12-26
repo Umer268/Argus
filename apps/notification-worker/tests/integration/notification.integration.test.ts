@@ -198,6 +198,22 @@ test("commits SENT for the eligible notification and suppresses the ineligible r
   expect(send).toHaveBeenCalledTimes(1);
 });
 
+test("a completed job can be evicted and replayed without sending its email twice", async () => {
+  const { queue, openWorker } = await openQueue();
+  await openWorker();
+  const jobId = randomUUID();
+  const first = await queue.add(INCIDENT_OPENED, payload(notification), { jobId });
+  await expect.poll(() => first.getState(), waitOptions).toBe("completed");
+  await first.remove();
+  expect(await queue.getJob(jobId)).toBeUndefined();
+
+  const replay = await queue.add(INCIDENT_OPENED, payload(notification), { jobId });
+  await expect.poll(() => replay.getState(), waitOptions).toBe("completed");
+  expect((await queue.getJob(jobId))?.returnvalue).toEqual({ status: "terminal" });
+  expect(await read()).toMatchObject({ status: "SENT", attempts: 1 });
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
 test("a graceful close waits for the active send and its database confirmation", async () => {
   const { add, openWorker } = await openQueue();
   const worker = await openWorker();

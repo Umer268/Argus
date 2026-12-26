@@ -2,7 +2,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createDatabasePool } from "@argus/database";
 import { createLogger } from "@argus/logger";
 import { env } from "./config/env.js";
-import { runSchedulerTick } from "./scheduler.service.js";
+import { runDailyRetention } from "./retention.schedule.js";
+import { createRetentionTask, logRetentionFailure } from "./retention.task.js";
+import { runSchedulerCycle } from "./scheduler.service.js";
 
 const logger = createLogger("scheduler");
 const pool = createDatabasePool(env.DATABASE_URL, {
@@ -14,6 +16,7 @@ const pool = createDatabasePool(env.DATABASE_URL, {
 });
 const shutdown = new AbortController();
 const { signal } = shutdown;
+const retention = createRetentionTask();
 
 function requestShutdown(receivedSignal: NodeJS.Signals): void {
   if (signal.aborted) return;
@@ -34,11 +37,13 @@ logger.info("Scheduler started", {
   batchSize: env.SCHEDULER_BATCH_SIZE,
 });
 
+const dailyRetention = runDailyRetention((now) => retention.run({ now, signal }), signal, logRetentionFailure);
+
 try {
   while (!signal.aborted) {
     const startedAt = performance.now();
     try {
-      const scheduledEvents = await runSchedulerTick(pool, env.SCHEDULER_BATCH_SIZE);
+      const scheduledEvents = await runSchedulerCycle(pool, env.SCHEDULER_BATCH_SIZE, signal);
       const stats = { scheduledEvents, durationMs: Math.round(performance.now() - startedAt) };
       if (scheduledEvents > 0) logger.info("Scheduler tick completed", stats);
       else logger.debug("Scheduler tick completed", stats);
@@ -56,11 +61,15 @@ try {
     }
   }
 } finally {
+  shutdown.abort();
   try {
-    await pool.end();
-    logger.info("Scheduler stopped");
-  } catch {
-    logger.error("PostgreSQL pool shutdown failed.");
-    process.exitCode = 1;
+    await dailyRetention;
+  } finally {
+    const connections = await Promise.allSettled([pool.end(), retention.close()]);
+    if (connections.some(({ status }) => status === "rejected")) {
+      logger.error("PostgreSQL pool shutdown failed.");
+      process.exitCode = 1;
+    }
   }
+  logger.info("Scheduler stopped");
 }

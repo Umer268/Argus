@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { createDatabasePool } from "../packages/database/dist/index.js";
+import { poolTelemetry } from "./pool-telemetry.mjs";
 
 const dependency = (path, name) => import(pathToFileURL(createRequire(new URL(path, import.meta.url)).resolve(name)));
 const { createClient } = await dependency("../packages/queue/package.json", "redis");
@@ -28,13 +29,17 @@ export function options(args = process.argv.slice(2)) {
       mix: { type: "string", default: "read" }, pattern: { type: "string", default: "steady" },
       "allow-high-load": { type: "boolean" }, "keep-data": { type: "boolean" },
       "docker-stats": { type: "boolean" }, k6: { type: "string" },
+      "wal-run": { type: "string" },
     },
   });
   const [mode, id, ...other] = positionals;
-  if (!["http", "pipeline", "combined", "seed", "cleanup"].includes(mode) || other.length || (mode !== "cleanup" && id)) {
-    throw new Error("Expected http, pipeline, combined, seed, or cleanup <run-id>. See benchmarks/README.md.");
+  if (!["http", "pipeline", "combined", "storage", "seed", "cleanup"].includes(mode) || other.length || (mode !== "cleanup" && id)) {
+    throw new Error("Expected http, pipeline, combined, storage, seed, or cleanup <run-id>. See benchmarks/README.md.");
   }
   if (mode === "cleanup" && !idPattern.test(id ?? "")) throw new Error("Invalid benchmark run ID.");
+  if (values["wal-run"] && (mode !== "storage" || !idPattern.test(values["wal-run"]))) {
+    throw new Error("--wal-run must be a local pipeline result ID and is only available in storage mode.");
+  }
   const parsed = { ...values, mode, id: id ?? "argus_bench_" + randomBytes(8).toString("hex") };
   for (const [key, [fallback, min, max]] of Object.entries(numbers)) {
     const value = values[key] === undefined ? fallback : /^\d+$/.test(values[key]) ? Number(values[key]) : NaN;
@@ -106,12 +111,13 @@ export async function localInfrastructure(config) {
 
   const { id } = config;
   let statistics = false;
-  const pool = (purpose, max = config["pool-max"]) => createDatabasePool(pgUrl, {
+  const telemetry = poolTelemetry();
+  const pool = (purpose, max = config["pool-max"]) => telemetry.track(createDatabasePool(pgUrl, {
     max, application_name: `${id}:${purpose}`, options: `-c search_path=${id},public`,
     statement_timeout: 15_000, query_timeout: 16_000,
-  });
+  }), purpose);
   return {
-    pgUrl, redisUrl, redis, makeRedis, pool,
+    pgUrl, redisUrl, redis, makeRedis, pool, telemetry,
     get statistics() { return statistics; },
     async prepare() {
       try {

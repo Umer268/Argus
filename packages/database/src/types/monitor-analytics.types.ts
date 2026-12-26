@@ -27,9 +27,16 @@ export interface MonitorStatusCodeCount {
   count: number;
 }
 
-export interface MonitorAnalytics {
+export interface AnalyticsCoverage {
+  from: string;
+  to: string;
+  bucket_seconds: number;
+  raw_available_from: string | null;
+}
+
+export interface MonitorAnalytics extends AnalyticsCoverage {
   monitor_id: string;
   summary: MonitorAnalyticsSummary;
-  status_code_distribution: MonitorStatusCodeCount[];
+  status_code_distribution: MonitorStatusCodeCount[] | null;
   time_series: MonitorAnalyticsBucket[];
 }

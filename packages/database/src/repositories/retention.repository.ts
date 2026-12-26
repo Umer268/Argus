@@ -164,6 +164,55 @@ export async function previewRetention(db: Queryable, rawCutoff: string, aggrega
   return row;
 }
 
+function publishedOutboxCandidates(archiveCutoff: string) {
+  return `FROM outbox_events AS event
+    WHERE event.published_at < $1::timestamptz AND event.failed_at IS NULL AND event.claim_token IS NULL
+      AND CASE event.event_type
+        WHEN 'CHECK_SCHEDULED' THEN
+          CASE WHEN event.payload->>'scheduledAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?Z$'
+            AND pg_input_is_valid(event.payload->>'scheduledAt', 'timestamptz')
+            THEN (event.payload->>'scheduledAt')::timestamptz < (${archiveCutoff}) END
+        WHEN 'INCIDENT_OPENED' THEN ${terminalNotification("OPENED")}
+        WHEN 'INCIDENT_RESOLVED' THEN ${terminalNotification("RESOLVED")}
+        ELSE FALSE
+      END`;
+}
+
+function terminalNotification(eventType: "OPENED" | "RESOLVED") {
+  return `EXISTS (
+    SELECT 1 FROM notifications AS notice
+    WHERE notice.id = CASE WHEN pg_input_is_valid(event.deduplication_key, 'uuid') THEN event.deduplication_key::uuid END
+      AND notice.id::text = event.payload->>'notificationId' AND notice.incident_id::text = event.payload->>'incidentId'
+      AND notice.event_type = '${eventType}' AND notice.channel = 'EMAIL'
+      AND notice.status IN ('SENT', 'SUPPRESSED') AND notice.completed_at < $1::timestamptz
+  )`;
+}
+
+/** Keep publication evidence until it can no longer support execution or delivery reconciliation. */
+export async function deletePublishedOutboxBatch(client: PoolClient, before: Date, limit: number): Promise<number> {
+  const archiveCutoff = `SELECT ${utcCutoff} FROM monitor_check_retention WHERE singleton`;
+  const { rowCount } = await client.query(
+    `WITH batch AS MATERIALIZED (
+       SELECT event.id ${publishedOutboxCandidates(archiveCutoff)}
+       ORDER BY event.published_at, event.id LIMIT $2 FOR UPDATE OF event SKIP LOCKED
+     )
+     DELETE FROM outbox_events AS event USING batch WHERE event.id = batch.id`,
+    [before, limit],
+  );
+  return rowCount ?? 0;
+}
+
+export async function previewPublishedOutbox(db: Queryable, before: Date, limit: number, plannedRawCutoff: string): Promise<number> {
+  const { rows: [row] } = await db.query<{ count: number }>(
+    `SELECT count(*)::int AS count FROM (
+       SELECT 1 ${publishedOutboxCandidates("$3::date::timestamp AT TIME ZONE 'UTC'")}
+       ORDER BY event.published_at, event.id LIMIT $2
+     ) AS candidates`,
+    [before, limit, plannedRawCutoff],
+  );
+  return row.count;
+}
+
 export async function listMonitorDailyStats(
   db: Queryable,
   userId: string,

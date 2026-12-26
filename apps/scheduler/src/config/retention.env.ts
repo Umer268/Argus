@@ -4,8 +4,9 @@ const positiveInteger = (maximum: number) =>
   z.string().regex(/^\d+$/).transform(Number).pipe(z.int().min(1).max(maximum));
 
 const retentionEnvSchema = z.object({
-  RETENTION_RAW_CHECK_DAYS: positiveInteger(36_500).default(30),
+  RETENTION_RAW_CHECK_DAYS: positiveInteger(36_500).default(7),
   RETENTION_DAILY_STATS_DAYS: positiveInteger(36_500).default(90),
+  RETENTION_PUBLISHED_OUTBOX_DAYS: positiveInteger(36_500).default(30),
   RETENTION_BATCH_SIZE: positiveInteger(10_000).default(1_000),
   RETENTION_MAX_BATCHES: positiveInteger(10_000).default(100),
 }).refine(({ RETENTION_RAW_CHECK_DAYS, RETENTION_DAILY_STATS_DAYS }) => RETENTION_DAILY_STATS_DAYS > RETENTION_RAW_CHECK_DAYS, {
@@ -23,6 +24,7 @@ export function loadRetentionConfig(settings: NodeJS.ProcessEnv = process.env) {
     rawDays: env.RETENTION_RAW_CHECK_DAYS,
     aggregateDays: env.RETENTION_DAILY_STATS_DAYS,
     batchSize: env.RETENTION_BATCH_SIZE,
+    outboxDays: env.RETENTION_PUBLISHED_OUTBOX_DAYS,
     maxBatches: env.RETENTION_MAX_BATCHES,
   };
 }

@@ -428,10 +428,10 @@ test("a late provider rejection cannot delete a replacement challenge", async ()
 
 test("the migration leaves accounts created before email verification unverified", async () => {
   const legacyId = randomUUID();
-  const rollback = await migrate("down", 4);
+  const rollback = await migrate("down", 5);
   try {
     expect(rollback.map(({ name }) => name)).toEqual([
-      "016_add_user_auth_version", "015_add_monitor_check_retention", "014_add_notification_history_index",
+      "017_index_published_outbox_retention", "016_add_user_auth_version", "015_add_monitor_check_retention", "014_add_notification_history_index",
       "013_add_user_email_verification",
     ]);
     await db.query("INSERT INTO users (id, email, name) VALUES ($1, $2, $3)", [legacyId, "legacy@example.test", "Legacy"]);

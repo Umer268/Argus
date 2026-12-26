@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   ArchivedMonitorCheckError, createMonitorWithState, createUser, deleteExpiredDailyStatsBatch, findMonitorCheckBySlot,
-  findMonitorState, insertMonitorCheck, listMonitorDailyStats, tryAcquireRetentionLock, withTransaction,
+  findMonitorAnalytics, findMonitorState, insertMonitorCheck, listMonitorDailyStats, tryAcquireRetentionLock, withTransaction,
   type CreateMonitorCheckInput, type Monitor,
 } from "@argus/database";
 import { CHECK_SCHEDULED } from "@argus/queue";
@@ -9,6 +9,7 @@ import supertest from "supertest";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createMonitorProcessor } from "../../../monitor-worker/src/monitor.processor.js";
 import { storeMonitorResult } from "../../../monitor-worker/src/monitor-result.service.js";
+import { loadRetentionConfig } from "../../../scheduler/src/config/retention.env.js";
 import { runRetention } from "../../../scheduler/src/retention.service.js";
 import { createIntegrationContext } from "./setup.js";
 
@@ -290,7 +291,7 @@ test("previews candidate rows without closing the window, aggregating, or deleti
   expect((await db.query("SELECT id FROM monitor_checks")).rowCount).toBe(2);
 });
 
-test("explicitly rejects partially archived history and analytics while serving retained checks", async () => {
+test("rejects partially archived raw history while serving raw-only analytics", async () => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(now);
   await seedRaw(monitor, "2026-07-29T11:00:00Z");
@@ -310,10 +311,82 @@ test("explicitly rejects partially archived history and analytics while serving 
     expect(retained.body.items).toHaveLength(1);
   }
   for (const path of [endpoint + "/analytics", "/api/v1/dashboard/overview"]) {
-    await supertest(api.app).get(path).set("Authorization", auth).query({ range: "7d" }).expect(422, unavailable);
     const retained = await supertest(api.app).get(path).set("Authorization", auth).expect(200);
     expect(retained.body.summary ?? retained.body.check_summary).toMatchObject({
       total_checks: 1, latency_sample_count: 1, p95_response_time_ms: 25,
     });
   }
+});
+
+test("combines UTC rollups and raw checks exactly once while retention is between batches", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(now);
+  const foreign = await createUser(db, { name: "Other owner", email: "other-retention@example.test" });
+  const foreignMonitor = await createMonitorWithState(db, foreign.id, { name: "Other", url: "https://example.test/" });
+  await seedRaw(monitor, "2026-07-01T18:00:00Z", { response_time_ms: 900 });
+  await seedRaw(monitor, "2026-07-02T00:00:00Z", { response_time_ms: 10 });
+  await seedRaw(monitor, "2026-07-23T01:00:00Z", { response_time_ms: 20 });
+  await seedRaw(monitor, "2026-07-23T02:00:00Z", {
+    is_success: false, status_code: 503, error_type: "UNEXPECTED_STATUS", response_time_ms: 900,
+  });
+  await seedRaw(monitor, "2026-07-23T03:00:00Z", { response_time_ms: null });
+  await seedRaw(foreignMonitor, "2026-07-23T04:00:00Z", { response_time_ms: 700 });
+  await seedRaw(monitor, "2026-07-24T00:00:00Z", { response_time_ms: 100 });
+  await seedRaw(monitor, "2026-07-31T14:00:00Z", { response_time_ms: 300 });
+  await seedRaw(monitor, now.toISOString(), { response_time_ms: 800 });
+
+  const defaults = loadRetentionConfig({});
+  expect(await runRetention(db, { ...defaults, now, batchSize: 3, maxBatches: 1 })).toMatchObject({
+    status: "batch_limit", rawDeleted: 3, rawCutoff: "2026-07-24", aggregateCutoff: aggregateBoundary,
+  });
+  expect(await stats()).toContainEqual(expect.objectContaining({ bucket_date: "2026-07-23", total_checks: "1" }));
+  expect(await findMonitorCheckBySlot(db, monitor.id, "2026-07-23T02:00:00Z")).not.toBeNull();
+
+  const { generateAccessToken } = await import("../../src/modules/auth/auth.token.js");
+  const auth = "Bearer " + await generateAccessToken(ownerId, 1);
+  const analytics = () => supertest(api.app).get("/api/v1/monitors/" + monitor.id + "/analytics")
+    .set("Authorization", auth).query({ range: "30d", bucket: "1h" }).expect(200);
+  const dashboard = () => supertest(api.app).get("/api/v1/dashboard/overview")
+    .set("Authorization", auth).query({ range: "30d" }).expect(200);
+  const summary = {
+    total_checks: 6, successful_checks: 5, failed_checks: 1, latency_sample_count: 4,
+    avg_response_time_ms: 107.5, p95_response_time_ms: null,
+  };
+  const analyticsBefore = (await analytics()).body;
+  const dashboardBefore = (await dashboard()).body;
+  for (const response of [analyticsBefore, dashboardBefore]) {
+    expect(response).toMatchObject({
+      from: "2026-07-02T00:00:00.000Z", to: now.toISOString(), bucket: "1d",
+      raw_available_from: "2026-07-24T00:00:00.000Z",
+    });
+    expect(response.summary ?? response.check_summary).toMatchObject(summary);
+    const buckets = response.time_series as { bucket_start: string; total_checks: number }[];
+    expect(buckets).toHaveLength(30);
+    expect(buckets.reduce((total, row) => total + row.total_checks, 0)).toBe(6);
+    expect(buckets.find((row) => row.bucket_start === "2026-07-23T00:00:00.000Z")).toMatchObject({
+      total_checks: 3, successful_checks: 2, failed_checks: 1, avg_response_time_ms: 20,
+    });
+  }
+  expect(analyticsBefore.summary).toMatchObject({
+    uptime_percentage: 100 * 5 / 6, min_response_time_ms: 10, max_response_time_ms: 300,
+    p50_response_time_ms: null, p99_response_time_ms: null,
+  });
+  expect(analyticsBefore.status_code_distribution).toBeNull();
+  expect(analyticsBefore.time_series[21]).toMatchObject({ p95_response_time_ms: null });
+  expect(analyticsBefore.time_series[22]).toMatchObject({ total_checks: 1, p95_response_time_ms: 100 });
+
+  expect(await runRetention(db, { ...defaults, now })).toMatchObject({ rawDeleted: 3 });
+  expect((await analytics()).body).toEqual(analyticsBefore);
+  expect((await dashboard()).body).toEqual(dashboardBefore);
+
+  const archived = await withTransaction(db, async (client) => {
+    await client.query("SET LOCAL TIME ZONE 'America/New_York'");
+    return findMonitorAnalytics(client, ownerId, monitor.id, {
+      from: new Date("2026-07-01T12:00:00Z"), to: new Date("2026-07-23T18:00:00Z"), bucketSeconds: 3600,
+    });
+  });
+  expect(archived).toMatchObject({
+    from: "2026-07-02T00:00:00.000Z", to: "2026-07-23T00:00:00.000Z", bucket_seconds: 86400,
+    summary: { total_checks: 1, avg_response_time_ms: 10, p95_response_time_ms: null },
+  });
 });

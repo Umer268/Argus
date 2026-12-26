@@ -96,6 +96,8 @@ export function createNotificationQueue(connection: IRedisClient, prefix = QUEUE
     ...producerQueueOptions, connection, prefix,
     defaultJobOptions: {
       ...producerQueueOptions.defaultJobOptions,
+      // PostgreSQL retains notification outcomes and gates any replay after Redis evicts a completed job.
+      removeOnComplete: { age: 30 * 24 * 60 * 60 },
       // Delivery retries are scheduled by the worker. BullMQ retries recover infrastructure failures.
       attempts: 5,
       backoff: { type: "exponential", delay: 5_000 },

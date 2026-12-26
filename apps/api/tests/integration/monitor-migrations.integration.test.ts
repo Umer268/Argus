@@ -137,7 +137,7 @@ test("rolls back dependent tables first and reapplies the latest migrations", as
     "005_create_monitors", "006_create_monitor_states", "007_create_outbox_events", "008_create_monitor_checks",
     "009_create_incidents", "010_add_monitor_state_failure_streak_started_at", "011_create_notifications",
     "012_add_notification_delivery_state", "013_add_user_email_verification", "014_add_notification_history_index",
-    "015_add_monitor_check_retention", "016_add_user_auth_version",
+    "015_add_monitor_check_retention", "016_add_user_auth_version", "017_index_published_outbox_retention",
   ];
   const rollback = await migrate("down", migrations.length);
   expect(rollback.map(({ name }) => name)).toEqual([...migrations].reverse());
@@ -173,10 +173,10 @@ test("rolls back incidents and the streak timestamp while preserving monitor hea
   );
   const selectState = "SELECT * FROM monitor_states WHERE monitor_id = $1";
 
-  const rollback = await migrate("down", 8);
+  const rollback = await migrate("down", 9);
   try {
     expect(rollback.map(({ name }) => name)).toEqual([
-      "016_add_user_auth_version", "015_add_monitor_check_retention", "014_add_notification_history_index",
+      "017_index_published_outbox_retention", "016_add_user_auth_version", "015_add_monitor_check_retention", "014_add_notification_history_index",
       "013_add_user_email_verification", "012_add_notification_delivery_state",
       "011_create_notifications",
       "010_add_monitor_state_failure_streak_started_at",
@@ -198,7 +198,7 @@ test("rolls back incidents and the streak timestamp while preserving monitor hea
 
 test("applies the notification migration without backfilling historical incidents", async () => {
   const monitor = await insertMonitor(await insertUser());
-  await migrate("down", 6);
+  await migrate("down", 7);
   try {
     await db.query(
       `INSERT INTO incidents (monitor_id, config_version, started_at, failure_reason, resolved_at, resolution_reason)

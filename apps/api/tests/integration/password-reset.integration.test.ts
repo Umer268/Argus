@@ -369,7 +369,7 @@ test("keeps a committed reset when confirmation email delivery fails", async () 
 });
 
 test("migrates an existing password account to version one without changing its credentials", async () => {
-  const [migration] = await api.migrate("down", 1);
+  const [, migration] = await api.migrate("down", 2);
   const originalHash = await hashPassword(oldPassword);
   try {
     expect(migration.name).toBe("016_add_user_auth_version");

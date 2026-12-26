@@ -4,18 +4,17 @@ import type {
 } from "../types/dashboard.types.js";
 import type { MonitorAnalyticsCounts } from "../types/monitor-analytics.types.js";
 import {
-  checkBucketColumns, checkBucketSeries, checkMetrics, checkSampleColumns, parseAnalyticsCount, parseCheckCounts,
+  analyticsBounds, analyticsWindowColumns, checkBucketColumns, checkBucketSeries, checkRollups,
+  checkSampleColumns, checkSummaryColumns, parseAnalyticsCount, parseCheckCounts,
   type AnalyticsWindow, type CheckCountTexts,
 } from "./check-analytics.sql.js";
 import { monitorCheckErrorTypes } from "./monitor-check.repository.js";
-import { assertRawCheckHistoryAvailable, rawCheckWindow } from "./retention.repository.js";
 
 type CountTexts<T> = Record<keyof T, string>;
 type RawCheckSummary = Omit<DashboardCheckSummary, keyof MonitorAnalyticsCounts | "latency_sample_count">
   & CheckCountTexts & { latency_sample_count: string };
 
 type DashboardRow = Omit<DashboardOverview, "monitor_summary" | "check_summary" | "incident_summary" | "time_series"> & {
-  unavailable_before: string | null;
   monitor_summary: CountTexts<DashboardMonitorSummary>;
   check_summary: RawCheckSummary;
   incident_summary: CountTexts<DashboardIncidentSummary>;
@@ -29,14 +28,11 @@ export async function readDashboardOverview(
 ): Promise<DashboardOverview> {
   // Check and incident rows are aggregated independently from the same owned monitor set and statement snapshot.
   const { rows: [row] } = await db.query<DashboardRow>(
-    `WITH ${rawCheckWindow("$2")}, owned_monitors AS MATERIALIZED (
+    `WITH ${analyticsBounds("$2", "$3", "$4")}, owned_monitors AS MATERIALIZED (
        SELECT m.id, m.name, m.is_active, coalesce(s.status, 'UNKNOWN') AS status,
          s.last_checked_at, s.last_response_time_ms, s.last_status_code
        FROM monitors AS m LEFT JOIN monitor_states AS s ON s.monitor_id = m.id
        WHERE m.user_id = $1 AND m.deleted_at IS NULL
-     ), bounds AS (
-       SELECT $2::timestamptz AS starts_at, $3::timestamptz AS ends_at,
-         make_interval(secs => $4::integer) AS step
      ), monitor_summary AS (
        SELECT count(*)::text AS total_monitors,
          (count(*) FILTER (WHERE is_active))::text AS active_monitors,
@@ -48,15 +44,16 @@ export async function readDashboardOverview(
        FROM owned_monitors
      ), checks AS MATERIALIZED (
        SELECT ${checkSampleColumns}
-       FROM owned_monitors AS m JOIN monitor_checks AS c ON c.monitor_id = m.id
-       CROSS JOIN bounds AS b
-       WHERE c.scheduled_at >= b.starts_at AND c.scheduled_at < b.ends_at AND NOT EXISTS (SELECT 1 FROM raw_window)
-     ), check_summary AS (
-       SELECT ${checkMetrics}, count(latency_ms)::text AS latency_sample_count,
-         percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) AS p95_response_time_ms
-       FROM checks
-     ), bucket_counts AS (
-       SELECT bucket_start, ${checkMetrics} FROM checks GROUP BY bucket_start
+       FROM monitor_checks AS c CROSS JOIN bounds AS b
+       -- Present the owned IDs as one index predicate so shared heap pages can be visited together.
+       WHERE c.monitor_id = ANY (ARRAY(SELECT id FROM owned_monitors))
+         AND c.scheduled_at >= b.starts_at AND c.scheduled_at < b.ends_at
+     ), ${checkRollups("owned_monitors")}, check_summary AS (
+       SELECT ${checkSummaryColumns},
+         CASE WHEN NOT b.includes_archive THEN (
+           SELECT percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms) FROM checks
+         ) END AS p95_response_time_ms
+       FROM total_counts CROSS JOIN bounds AS b
      ), buckets AS (
        SELECT ${checkBucketColumns} ${checkBucketSeries}
      ), incident_summary AS (
@@ -91,7 +88,7 @@ export async function readDashboardOverview(
        ORDER BY priority, last_checked_at DESC NULLS LAST, monitor_id LIMIT 10
      )
      SELECT to_jsonb(m) AS monitor_summary, to_jsonb(c) AS check_summary, to_jsonb(i) AS incident_summary,
-       (SELECT unavailable_before FROM raw_window) AS unavailable_before,
+       ${analyticsWindowColumns},
        coalesce((SELECT jsonb_agg(r ORDER BY r.detected_at DESC, r.id DESC) FROM recent_incidents AS r), '[]'::jsonb)
          AS recent_incidents,
        coalesce((SELECT jsonb_agg(jsonb_build_object(
@@ -100,15 +97,19 @@ export async function readDashboardOverview(
            'last_response_time_ms', a.last_response_time_ms, 'last_status_code', a.last_status_code
          ) ORDER BY a.priority, a.last_checked_at DESC NULLS LAST, a.monitor_id) FROM attention AS a), '[]'::jsonb)
          AS monitors_requiring_attention,
-       (SELECT jsonb_agg(b ORDER BY b.bucket_start) FROM buckets AS b) AS time_series
-     FROM monitor_summary AS m CROSS JOIN check_summary AS c CROSS JOIN incident_summary AS i`,
+       coalesce((SELECT jsonb_agg(series ORDER BY series.bucket_start) FROM buckets AS series), '[]'::jsonb)
+         AS time_series
+     FROM monitor_summary AS m CROSS JOIN check_summary AS c CROSS JOIN incident_summary AS i CROSS JOIN bounds AS b`,
     [userId, from, to, bucketSeconds, monitorCheckErrorTypes],
   );
 
-  assertRawCheckHistoryAvailable(row.unavailable_before);
   const monitors = row.monitor_summary;
   const incidents = row.incident_summary;
   return {
+    from: row.from,
+    to: row.to,
+    raw_available_from: row.raw_available_from,
+    bucket_seconds: row.bucket_seconds,
     monitor_summary: {
       total_monitors: parseAnalyticsCount(monitors.total_monitors),
       active_monitors: parseAnalyticsCount(monitors.active_monitors),

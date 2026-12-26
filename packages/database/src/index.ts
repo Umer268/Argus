@@ -6,9 +6,11 @@ export {
   advanceMonitorCheckCutoff,
   archiveMonitorCheckBatch,
   deleteExpiredDailyStatsBatch,
+  deletePublishedOutboxBatch,
   isMonitorCheckArchived,
   listMonitorDailyStats,
   previewRetention,
+  previewPublishedOutbox,
   readRetentionCutoffs,
   tryAcquireRetentionLock,
 } from "./repositories/retention.repository.js";
@@ -126,7 +128,7 @@ export type {
   MonitorAnalyticsSummary,
   MonitorStatusCodeCount,
 } from "./types/monitor-analytics.types.js";
-export { findDueMonitorsForUpdate, updateNextCheckAt, type DueMonitor } from "./repositories/scheduler.repository.js";
+export { findDueMonitorsForUpdate, persistScheduledBatch, type DueMonitor } from "./repositories/scheduler.repository.js";
 export {
   insertOutboxEvent,
   claimOutboxEvents,

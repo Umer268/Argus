@@ -11,7 +11,8 @@ export async function getDashboardOverview(
 ) {
   const to = new Date();
   const from = new Date(to.getTime() - analyticsRangeSeconds[range] * 1_000);
-  const bucketSeconds = analyticsBucketSeconds[defaultAnalyticsBuckets[range]];
-  const overview = await readDashboardOverview(db, userId, { from, to, bucketSeconds });
-  return { range, from: from.toISOString(), to: to.toISOString(), ...overview };
+  const bucket = defaultAnalyticsBuckets[range];
+  const bucketSeconds = analyticsBucketSeconds[bucket];
+  const { bucket_seconds, ...overview } = await readDashboardOverview(db, userId, { from, to, bucketSeconds });
+  return { range, bucket: bucket_seconds === bucketSeconds ? bucket : "1d", ...overview };
 }

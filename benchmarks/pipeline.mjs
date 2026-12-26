@@ -5,7 +5,7 @@ import {
   checkProducerRedisReady, connectProducerRedis, createMonitoringQueue, createMonitoringWorker,
   createNotificationQueue, createProducerRedisConnection, createQueueConnection, createWorkerRedisConnection,
 } from "../packages/queue/dist/index.js";
-import { runSchedulerTick } from "../apps/scheduler/dist/scheduler.service.js";
+import { runSchedulerCycle } from "../apps/scheduler/dist/scheduler.service.js";
 import { runPublisherIteration } from "../apps/outbox-publisher/dist/publisher.service.js";
 import { routeOutboxEvent } from "../apps/outbox-publisher/dist/publisher.router.js";
 import { createMonitorProcessor } from "../apps/monitor-worker/dist/monitor.processor.js";
@@ -146,16 +146,16 @@ export async function runPipeline(infra, db, config) {
         }
       }
     }
-    const tick = async () => {
+    const tick = async (signal) => {
       const start = performance.now();
-      const count = await runSchedulerTick(schedulerPool, config["scheduler-batch"]);
+      const count = await runSchedulerCycle(schedulerPool, config["scheduler-batch"], signal);
       scheduledTicks.push({ timestamp: Date.now(), count, durationMs: performance.now() - start });
       return config["scheduler-poll-ms"];
     };
     runLoops = [
       loop(scheduling.signal, async () => {
         if (Date.now() >= windowEnd) { scheduling.abort(); return 0; }
-        return tick();
+        return tick(scheduling.signal);
       }, config["scheduler-poll-ms"]),
       loop(publishing.signal, async () => {
         const start = performance.now();
@@ -256,6 +256,7 @@ export async function runPipeline(infra, db, config) {
         endToEndCommitMs: quantiles(measured.filter((trace) => ["stored", "historical"].includes(trace.outcome))
           .map((trace) => trace.finished - trace.scheduled)),
         rates: Object.fromEntries(["due", "scheduled", "published", "persisted"].map((key) => [key, counts[key] / seconds])),
+        persistedIncludingWarmupAndDrain: traces.filter((trace) => ["stored", "historical"].includes(trace.outcome)).length,
         infraErrors, traces, scheduledTicks, publishedTicks,
       };
     }

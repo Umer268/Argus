@@ -108,7 +108,7 @@ test("routes scheduled and incident events to their queues using the event UUIDs
   });
   expect(await queues.notification.getJob(opened.id)).toMatchObject({
     id: opened.id, name: INCIDENT_OPENED, data: openedPayload,
-    opts: { attempts: 5, backoff: { type: "exponential", delay: 5000 }, removeOnComplete: false, removeOnFail: false },
+    opts: { attempts: 5, backoff: { type: "exponential", delay: 5000 }, removeOnComplete: { age: 2_592_000 }, removeOnFail: false },
   });
   expect(await queues.notification.getJob(resolved.id)).toMatchObject({ id: resolved.id, name: INCIDENT_RESOLVED, data: resolvedPayload });
   expect((await queues.monitoring.getJob(check.id))?.data).toEqual(checkPayload);

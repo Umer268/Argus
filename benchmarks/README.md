@@ -54,7 +54,19 @@ Use these flags to tune workload and safety limits.
 | `--max-start-p95-ms`, `--max-backlog` | Under 5,000 ms steady monitoring start delay. Stop intake when a sample exceeds 5,000 due/waiting/delayed/unpublished checks |
 | `--sample-ms`, `--docker-stats` | Five seconds between observations by default. Optionally record PostgreSQL and Redis container CPU/RAM, which adds time to each observation |
 
-The runner exits with status 2 when a target is missed or a measured run stops early, and writes a report when measurements are available. It stops when sampled host available RAM drops below 512 MiB. Compare runs with matching history and workload mix. Keep the host awake during long runs. The report flags sample gaps greater than 30 seconds and records unaccounted arrivals separately from k6 drops. A rate-limited request is separate from unexpected errors and from successful throughput. Pipeline expected slots come from the original schedule. Wall-clock completion rates and scheduled cohorts including drain are reported separately. The drain finishes emitted work, while monitors becoming due after scheduling stops stay parked. Scheduler delay starts at the due slot and ends at outbox creation. Queue wait ends when the processor takes the BullMQ job. End-to-end persistence is measured at the worker's post-commit return, as the check schema has no separate commit timestamp. Locally simulated endpoint failures remain valid check results.
+The runner exits with status 2 when a target is missed or a measured run stops early, and writes a report when measurements are available. It stops when sampled host available RAM drops below 512 MiB, the backlog exceeds its limit, or a sample gap exceeds 30 seconds. Runs of at least five minutes also stop after 30 seconds of sampled host CPU at 95% or more. Compare runs with matching history and workload mix. Keep the host awake during long runs. The report records unaccounted arrivals separately from k6 drops. A rate-limited request is separate from unexpected errors and from successful throughput. Pipeline expected slots come from the original schedule. Wall-clock completion rates and scheduled cohorts including drain are reported separately. The drain finishes emitted work, while monitors becoming due after scheduling stops stay parked. Scheduler delay starts at the due slot and ends at outbox creation. Queue wait ends when the processor takes the BullMQ job. End-to-end persistence is measured at the worker's post-commit return, as the check schema has no separate commit timestamp. Locally simulated endpoint failures remain valid check results.
+
+## Storage sizing and contention measurements
+
+The harness records PostgreSQL checkout time, connection hold time, client query time, transaction duration, active and idle connections, sampled lock waits, and WAL generated. Checkout time includes opening a fresh connection. Timing histograms use 0.1 ms buckets through 200 ms and 50 ms buckets above that. Optional Docker samples record PostgreSQL and Redis CPU and memory separately from the Node process.
+
+Run an isolated storage observation after a complete standalone pipeline run. The storage fixture measures table, index and TOAST allocation for checks, aggregate rows, outbox, notifications and incidents. Providing the run ID adds a WAL generation estimate based on all committed checks in that run.
+
+```text
+node --env-file=benchmarks/.env.benchmark benchmarks/run.mjs storage --monitors 100 --history-hours 24 --wal-run <run-id>
+```
+
+Use the storage report to distinguish 30-day database write volume, WAL generated, Redis memory and the log and free-space planning assumptions. Estimate resident raw-check storage using the configured raw retention window, which defaults to seven days. [Retention operations](../docs/retention-operations.md) The script builds and removes its own marked schema.
 
 ## Results and cleanup
 
