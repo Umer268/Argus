@@ -27,12 +27,8 @@ export const intervals = [
   { seconds: 86400, label: "1 day" },
 ];
 
-export const ranges = {
-  "1h": { seconds: 3600, labels: ["13:05", "13:20", "13:35", "13:50", "14:05"] },
-  "24h": { seconds: 86400, labels: ["14:05", "20:05", "02:05", "08:05", "14:05"] },
-  "7d": { seconds: 604800, labels: ["Dec 19", "Dec 21", "Dec 23", "Dec 26"] },
-  "30d": { seconds: 2592000, labels: ["Nov 26", "Dec 06", "Dec 16", "Dec 26"] },
-};
+export const demoEnd = Date.UTC(2026, 11, 26, 14, 5);
+export const ranges = { "1h": 3600, "24h": 86400, "7d": 604800, "30d": 2592000 };
 
 export type DemoRange = keyof typeof ranges;
 export const rangeOptions = Object.keys(ranges) as DemoRange[];
@@ -42,14 +38,14 @@ export function demoStatus(monitor: DemoMonitor) {
 }
 
 export function demoHistory(monitor: DemoMonitor, range: DemoRange) {
-  const count = Math.max(1, Math.floor(ranges[range].seconds / monitor.interval));
+  const count = Math.max(1, Math.floor(ranges[range] / monitor.interval));
   const failed = monitor.down ? Math.min(count, 3) : 0;
   const samples = count - failed;
   const bucketCount = Math.max(2, Math.min(160, count));
   const buckets = Array.from({ length: bucketCount }, () => ({ total: 0, samples: 0 }));
   const checks: number[] = [];
   let total = 0;
-  let seed = 113 + monitor.id * 37 + ranges[range].seconds;
+  let seed = 113 + monitor.id * 37 + ranges[range];
   let bucketNoise = 0;
   let previousBucket = -1;
 

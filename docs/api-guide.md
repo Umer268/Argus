@@ -132,6 +132,8 @@ const trends = await api("/monitors/" + monitor.id + "/analytics?range=7d", {
 })
 ```
 
+Dashboard ranges are `1h`, `24h`, `7d`, and `30d`. The `1h` range uses five-minute buckets when raw checks cover the window.
+
 Display counts as recorded observations. Uptime is successful checks divided by total checks, times 100. Latency statistics only include successful checks with non-null response times. Dashboard uptime and mean latency weight each recorded check or sample. Label unavailable percentages and latency values as unavailable. Empty buckets have zero counts and null measurements. Missed check slots are not included in recorded check counts.
 
 Render the service's effective `from`, `to` and `bucket`. A request overlapping archived data uses UTC daily buckets and excludes a partial archived start day. `raw_available_from` gives the raw cutoff, or null if no cutoff has been recorded. Summary percentiles and monitor status-code distribution are null for windows that include archived time. Fully raw monitor buckets can still report exact P95 if they contain eligible samples. Raw checks default to seven days and daily rollups to 90 days. The API ranges support up to 30 days. [Retention and time alignment](retention-operations.md)

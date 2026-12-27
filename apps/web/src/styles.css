@@ -1,5 +1,12 @@
 @import "tailwindcss";
 @import "./landing/landing.css";
+@import "./ui/latency-chart.css";
+@import "./dashboard/workspace.css";
+@import "./features/monitors/monitors.css";
+@import "./features/analytics/analytics.css";
+@import "./features/analytics/uptime-candles.css";
+@import "./features/incidents/incidents.css";
+@import "./features/notifications/notifications.css";
 
 @font-face {
   font-family: Inter;
@@ -97,22 +104,10 @@
     gap: 8px;
   }
 
-  .app-panel, .card {
+  .card {
     background: var(--color-panel);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-card);
-  }
-
-  .app-panel {
-    display: grid;
-    grid-template-columns: 29% minmax(0, 1fr);
-    overflow: hidden;
-  }
-
-  .app-panel aside {
-    padding: var(--spacing-gutter);
-    border-right: 1px solid var(--color-line);
-    background: var(--color-sidebar);
   }
 
   .item {
@@ -135,7 +130,7 @@
     border-color: #2c2c2c;
   }
 
-  .card, .content {
+  .card {
     padding: 26px var(--spacing-content);
   }
 
@@ -373,35 +368,18 @@
   }
 
   @media (max-width: 820px) {
-    .app-panel { grid-template-columns: minmax(0, 1fr); }
-
-    .app-panel aside {
-      padding: 10px 12px;
-      border-right: 0;
-      border-bottom: 1px solid var(--color-line);
-    }
-
-    .app-panel nav {
-      display: flex;
-      gap: 6px;
-      overflow-x: auto;
-      padding: 5px;
-      scrollbar-width: thin;
-    }
-
     .item {
       padding: 9px 12px;
       white-space: nowrap;
     }
 
-    .card, .content { padding: 22px; }
+    .card { padding: 22px; }
   }
 
   @media (max-width: 620px) {
     .masthead { height: 68px; }
     .brand { font-size: 24px; }
     .btn { padding-inline: 13px; }
-    .card, .content { padding: 18px 13px; }
-    .app-panel nav { scrollbar-width: none; }
+    .card { padding: 18px 13px; }
   }
 }

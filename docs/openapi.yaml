@@ -1715,9 +1715,9 @@ components:
       name: range
       in: query
       required: false
-      description: Rolling range. Defaults to 24h. Uses hourly buckets for 24h and 7d
-        and daily for 30d, with daily buckets if the range intersects the
-        archive.
+      description: Rolling range. Defaults to 24h. Uses five-minute buckets for 1h,
+        hourly for 24h and 7d, and daily for 30d. A range that intersects the
+        archive uses daily buckets.
       schema:
         $ref: "#/components/schemas/DashboardRange"
   responses:
@@ -3044,6 +3044,7 @@ components:
         bucket:
           type: string
           enum:
+            - 5m
             - 1h
             - 1d
         from:
@@ -3387,6 +3388,7 @@ components:
       default: 24h
       type: string
       enum:
+        - 1h
         - 24h
         - 7d
         - 30d

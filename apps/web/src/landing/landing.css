@@ -466,65 +466,6 @@
     color: white;
   }
 
-  .latency-chart {
-    margin-left: 52px;
-  }
-
-  .latency-plot {
-    position: relative;
-    height: 158px;
-    cursor: crosshair;
-  }
-
-  .latency-plot svg {
-    width: 100%;
-    height: 100%;
-    overflow: visible;
-  }
-
-  .latency-line {
-    stroke: #dfded7;
-    stroke-width: 1.7;
-    stroke-linejoin: round;
-    vector-effect: non-scaling-stroke;
-    fill: none;
-  }
-
-  .latency-y, .latency-tip, .latency-point {
-    position: absolute;
-    pointer-events: none;
-  }
-
-  .latency-y {
-    right: calc(100% + 10px);
-    transform: translateY(-50%);
-    white-space: nowrap;
-  }
-
-  .latency-tip {
-    top: 2px;
-    padding: 6px 10px;
-    border-radius: 6px;
-    background: #272727;
-    color: white;
-    white-space: nowrap;
-    transform: translateX(-50%);
-  }
-
-  .latency-point {
-    width: 9px;
-    height: 9px;
-    border: 2px solid #171717;
-    border-radius: 50%;
-    background: white;
-    box-shadow: 0 0 0 4px #ffffff22;
-    transform: translate(-50%, -50%);
-  }
-
-  .latency-chart .demo-axis {
-    margin-top: 6px;
-  }
-
   .demo-bottom {
     margin-top: 19px;
     padding-top: 16px;
@@ -603,24 +544,6 @@
     opacity: .66;
   }
 
-  .demo-create {
-    display: grid;
-    gap: 17px;
-  }
-
-  .demo-fields {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 10px;
-  }
-
-  .dialog-actions {
-    display: flex;
-    justify-content: end;
-    flex-wrap: wrap;
-    gap: 10px;
-  }
-
   @media (prefers-reduced-motion: no-preference) {
     html:has(.landing) { scroll-behavior: smooth; }
 
@@ -685,13 +608,6 @@
     .uptime-strip span:has(+ span:hover),
     .uptime-strip span:hover + span {
       transform: scaleY(1.16);
-    }
-
-    .latency-area { animation: demo-appear .7s .28s both; }
-
-    .latency-line {
-      stroke-dasharray: 1;
-      animation: landing-trace 1.05s var(--ease-argus) both;
     }
 
     .demo-timeline li {
@@ -821,9 +737,6 @@
     .demo-stats { margin-block: 22px; font-size: 12px; }
     .demo-stats > div + div { padding-left: 12%; }
     .uptime-strip { height: 20px; gap: 2px; }
-    .latency-plot { height: 125px; }
-    .latency-chart { margin-left: 46px; }
-    .latency-chart .demo-axis { font-size: 10px; }
     .demo-ranges button { padding-inline: 6px; }
     .landing-section { padding-top: 70px; }
     .landing-steps, .landing-faq { grid-template-columns: 1fr; gap: 5px; }

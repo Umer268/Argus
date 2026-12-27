@@ -50,12 +50,14 @@ interface ErrorBody {
   error?: string;
   details?: { field: string | null; code: string }[];
   available_from?: string;
+  limit?: number;
 }
 
 export class ApiError extends Error {
   readonly code: string;
   readonly details: ErrorBody["details"];
   readonly availableFrom: string | undefined;
+  readonly limit: number | undefined;
   readonly retryAfter: number;
   readonly requestId: string | null;
 
@@ -65,6 +67,7 @@ export class ApiError extends Error {
     this.code = body?.error ?? (status === 0 ? "network_error" : "unexpected_response");
     this.details = body?.details;
     this.availableFrom = body?.available_from;
+    this.limit = body?.limit;
     this.retryAfter = Number(headers?.get("Retry-After")) || 0;
     this.requestId = headers?.get("X-Request-ID") ?? null;
   }
@@ -75,6 +78,8 @@ export interface RequestOptions {
   body?: unknown;
   signal?: AbortSignal;
 }
+
+export type AuthenticatedRequest = <T>(path: `/${string}`, options?: RequestOptions) => Promise<T>;
 
 async function requestJson<T>(
   path: `/${string}`,

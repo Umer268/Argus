@@ -25,14 +25,15 @@ type StatusProps = {
   status: Exclude<keyof typeof statusLabels, "PAUSED"> | null;
   paused?: boolean;
   compact?: boolean;
+  upLabel?: string;
 };
 
-export function StatusIndicator({ status, paused = false, compact = false }: StatusProps) {
+export function StatusIndicator({ status, paused = false, compact = false, upLabel = statusLabels.UP }: StatusProps) {
   const state = paused ? "PAUSED" : status ?? "UNKNOWN";
   return (
     <span className="status" data-status={state}>
       <span aria-hidden className="dot" />
-      <span className={compact ? "sr-only" : undefined}>{statusLabels[state]}</span>
+      <span className={compact ? "sr-only" : undefined}>{state === "UP" ? upLabel : statusLabels[state]}</span>
     </span>
   );
 }

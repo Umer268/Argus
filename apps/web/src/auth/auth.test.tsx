@@ -104,7 +104,7 @@ describe("New monitor on the home page", () => {
     fill("Endpoint URL", "https://example.test/health");
     fill("Method", "HEAD");
     fill("Expected status", "204");
-    fill("Check interval", "300");
+    fill("Check interval (seconds)", "300");
     let accept!: (response: Response) => void;
     fetchMock.mockReturnValueOnce(new Promise(resolve => { accept = resolve; }));
     click("Create monitor");
@@ -120,7 +120,8 @@ describe("New monitor on the home page", () => {
     expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer fresh");
     expect(JSON.parse(String(init?.body))).toEqual({
       name: "Inventory", url: "https://example.test/health", method: "HEAD",
-      expected_status: 204, interval_seconds: 300,
+      expected_status: 204, interval_seconds: 300, timeout_ms: 5000,
+      failure_threshold: 3, recovery_threshold: 2,
     });
     click("Done");
     expect(screen.queryByText("Inventory")).toBeNull();
@@ -202,9 +203,9 @@ describe("authentication routes", () => {
     fetchMock.mockReset()
       .mockResolvedValueOnce(json({ accessToken: "fresh" }))
       .mockResolvedValueOnce(json(session.user));
-    renderApp("/app/dashboard");
-    expect(screen.queryByRole("heading", { name: "Dashboard" })).toBeNull();
-    await screen.findByRole("heading", { name: "Dashboard" });
+    renderApp("/app/settings");
+    expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();
+    await screen.findByRole("heading", { name: "Settings" });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/auth/me");
     expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get("Authorization")).toBe("Bearer fresh");

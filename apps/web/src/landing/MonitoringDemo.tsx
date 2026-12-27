@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthProvider";
 import { Badge, Button, Card, EmptyState, Input, StatusIndicator } from "../ui";
-import { CreateMonitorDialog } from "./CreateMonitorDialog";
+import { MonitorDialog } from "../features/monitors/MonitorDialog";
 import { IncidentDetails } from "./IncidentDetails";
 import { MonitorDetails } from "./MonitorDetails";
 import { demoStatus, initialMonitors, type DemoMonitor, type DemoRange } from "./demo-data";
@@ -189,7 +189,7 @@ export function MonitoringDemo() {
         </div>
       </Card>
       {creating && auth.status === "authenticated" && (
-        <CreateMonitorDialog key={auth.user.id} onClose={() => setCreating(false)} />
+        <MonitorDialog key={auth.user.id} userId={auth.user.id} onClose={() => setCreating(false)} />
       )}
     </section>
   );

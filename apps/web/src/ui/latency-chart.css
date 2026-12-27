@@ -1,0 +1,99 @@
+@layer components {
+  .latency-chart {
+    margin-left: 52px;
+  }
+
+  .latency-plot {
+    position: relative;
+    height: 158px;
+    cursor: crosshair;
+    touch-action: pan-y;
+  }
+
+  .latency-plot svg {
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+
+  .latency-line {
+    stroke: #dfded7;
+    stroke-width: 1.7;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    fill: none;
+  }
+
+  .latency-y, .latency-tip, .latency-point, .latency-sample {
+    position: absolute;
+    pointer-events: none;
+  }
+
+  .latency-y {
+    right: calc(100% + 10px);
+    transform: translateY(-50%);
+    white-space: nowrap;
+  }
+
+  .latency-tip {
+    top: 2px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: #272727;
+    color: white;
+    width: max-content;
+    max-width: 100%;
+    z-index: 1;
+    transform: translateX(-50%);
+  }
+
+  .latency-point, .latency-sample {
+    border-radius: 50%;
+    background: white;
+    transform: translate(-50%, -50%);
+  }
+
+  .latency-point {
+    width: 9px;
+    height: 9px;
+    border: 2px solid #171717;
+    box-shadow: 0 0 0 4px #ffffff22;
+  }
+
+  .latency-sample { width: 5px; height: 5px; }
+
+  .latency-axis {
+    display: flex;
+    justify-content: space-between;
+    gap: 4px;
+    margin-top: 6px;
+  }
+
+  .latency-y, .latency-axis, .latency-tip {
+    font: 12px/1.4 var(--font-mono);
+    letter-spacing: 0;
+  }
+
+  .latency-y, .latency-axis, .latency-empty { color: var(--color-muted); }
+  .latency-empty { padding: 16px 0; }
+  .latency-gap-note { margin-top: 6px; color: var(--color-muted); font-size: 12px; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .latency-area { animation: latency-appear .7s .28s both; }
+
+    .latency-reveal {
+      transform-box: fill-box;
+      transform-origin: left;
+      animation: latency-trace 1.05s var(--ease-argus);
+    }
+
+    @keyframes latency-appear { from { opacity: 0; } }
+    @keyframes latency-trace { from { transform: scaleX(0); } }
+  }
+
+  @media (max-width: 620px) {
+    .latency-plot { height: 125px; }
+    .latency-chart { margin-left: 46px; }
+    .latency-chart .latency-axis { font-size: 10px; }
+  }
+}

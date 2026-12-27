@@ -1,15 +1,16 @@
 import { Play, Square } from "lucide-react";
 import { useEffect, useState } from "react";
+import { clockWithSeconds } from "../dashboard/format";
 import { Button } from "../ui";
-import type { DemoMonitor } from "./demo-data";
+import { demoEnd, type DemoMonitor } from "./demo-data";
 import { MonitorHeading } from "./MonitorDetails";
 
 const timeline = [
-  { at: "14:02:00", event: "Last successful check" },
-  { at: "14:03:00", event: "First 503 response", failed: true },
-  { at: "14:04:00", event: "Second failed check", failed: true },
-  { at: "14:05:00", event: "Incident opened after 3 failures", failed: true },
-  { at: "14:05:02", event: "Email alert sent" },
+  { at: demoEnd - 180_000, event: "Last successful check" },
+  { at: demoEnd - 120_000, event: "First 503 response", failed: true },
+  { at: demoEnd - 60_000, event: "Second failed check", failed: true },
+  { at: demoEnd, event: "Incident opened after 3 failures", failed: true },
+  { at: demoEnd + 2_000, event: "Email alert sent" },
 ];
 
 export function IncidentDetails({ monitor, onViewMonitor }: {
@@ -34,7 +35,7 @@ export function IncidentDetails({ monitor, onViewMonitor }: {
         <button type="button" className="landing-link" onClick={onViewMonitor}>View monitor</button>
       </div>
       <div className="demo-chart-heading demo-between">
-        <h4>Incident timeline · UTC</h4>
+        <h4>Incident timeline · Local time</h4>
         <Button size="small" onClick={() => setStep(step === null ? 0 : null)}>
           {step === null ? <><Play aria-hidden size={12} />Replay</> : <><Square aria-hidden size={12} />Stop</>}
         </Button>
@@ -48,7 +49,7 @@ export function IncidentDetails({ monitor, onViewMonitor }: {
             data-pending={step !== null && i > step}
             style={{ animationDelay: `${i * 70}ms` }}
           >
-            <time className="demo-mono">{at}</time>
+            <time className="demo-mono" dateTime={new Date(at).toISOString()}>{clockWithSeconds.format(at)}</time>
             <span>{event}</span>
           </li>
         ))}

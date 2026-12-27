@@ -1,7 +1,9 @@
 import { useMemo } from "react";
+import { day, hour } from "../dashboard/format";
 import { StatusIndicator } from "../ui";
-import { LatencyChart } from "./LatencyChart";
+import { LatencyChart } from "../ui/LatencyChart";
 import {
+  demoEnd,
   demoHistory,
   demoStatus,
   intervals,
@@ -33,6 +35,10 @@ export function MonitorDetails({ monitor, range, onRange, onTogglePause, onViewI
   onViewIncident: () => void;
 }) {
   const history = useMemo(() => demoHistory(monitor, range), [monitor, range]);
+  const showHours = range === "1h" || range === "24h";
+  const steps = showHours ? 4 : 3;
+  const labels = Array.from({ length: steps + 1 }, (_, index) =>
+    (showHours ? hour : day).format(demoEnd - (steps - index) / steps * ranges[range] * 1000));
   const interval = intervals.find(({ seconds }) => monitor.interval === seconds)?.label.toLowerCase();
   const historyKey = `${range}-${monitor.paused ? "paused" : "active"}`;
 
@@ -65,7 +71,7 @@ export function MonitorDetails({ monitor, range, onRange, onTogglePause, onViewI
           ))}
         </div>
       </div>
-      <LatencyChart key={`latency-${historyKey}`} points={history.points} labels={ranges[range].labels} />
+      <LatencyChart key={`latency-${historyKey}`} points={history.points} labels={labels} />
       <div className="demo-bottom demo-between">
         <span>Demo data · Every {interval} · HTTP {monitor.down ? 503 : monitor.expectedStatus}</span>
         <div>

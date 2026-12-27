@@ -15,9 +15,10 @@ type DialogProps = {
   onClose: () => void;
   title: string;
   children: ReactNode;
+  className?: string;
 };
 
-export function Dialog({ open, busy = false, onClose, title, children }: DialogProps) {
+export function Dialog({ open, busy = false, onClose, title, children, className }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -30,6 +31,7 @@ export function Dialog({ open, busy = false, onClose, title, children }: DialogP
   return (
     <dialog
       ref={ref}
+      className={className}
       aria-labelledby={titleId}
       onCancel={(event) => {
         if (busy) event.preventDefault();

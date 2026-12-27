@@ -324,9 +324,26 @@ test.each([
   expect(body.time_series.at(-1).bucket_start).toBe(minutesAgo(bucketMinutes).toISOString());
 });
 
+test("returns the last hour of checks in five-minute buckets", async () => {
+  const owner = await makeOwner();
+  const monitor = await makeMonitor(owner.id, "Hourly view");
+  await seedCheck(monitor.id, microsecondBefore(minutesAgo(60)), { response_time_ms: 500 });
+  await seedCheck(monitor.id, minutesAgo(60), { response_time_ms: 100 });
+  await seedCheck(monitor.id, minutesAgo(5), { response_time_ms: 300 });
+
+  const { body } = await dashboard(owner.authorization).query({ range: "1h" }).expect(200);
+  expect(body).toMatchObject({
+    range: "1h", bucket: "5m", from: minutesAgo(60).toISOString(), to: now.toISOString(),
+    check_summary: { total_checks: 2, avg_response_time_ms: 200 },
+  });
+  expect(body.time_series).toHaveLength(12);
+  expect(body.time_series[0]).toMatchObject({ bucket_start: minutesAgo(60).toISOString(), avg_response_time_ms: 100 });
+  expect(body.time_series.at(-1)).toMatchObject({ bucket_start: minutesAgo(5).toISOString(), avg_response_time_ms: 300 });
+});
+
 test("rejects unsupported ranges, repeated ranges, and unknown query fields", async () => {
   const owner = await makeOwner();
-  for (const query of ["range=1h", "range=24H", "range=24h&range=7d", "bucket=1h", "user_id=other"]) {
+  for (const query of ["range=2h", "range=24H", "range=24h&range=7d", "bucket=1h", "user_id=other"]) {
     const { body } = await dashboard(owner.authorization).query(query).expect(400);
     expect(body.error).toBe("invalid_request_query");
   }

@@ -1,0 +1,101 @@
+@layer components {
+  .uptime-candles {
+    --uptime-candle-height: 26px;
+    --uptime-candle-gap: 3px;
+    position: relative;
+    min-width: 0;
+    cursor: crosshair;
+  }
+
+  .uptime-candles-track {
+    display: flex;
+    gap: var(--uptime-candle-gap);
+    height: var(--uptime-candle-height);
+  }
+
+  .uptime-candle {
+    min-width: 0;
+    flex: 1 1 0;
+    border-radius: 2px;
+    transform-origin: bottom;
+    background: #b9b9b3;
+  }
+
+  .uptime-candle[data-status="failed"] { background: #ee8d74; }
+  .uptime-candle[data-status="empty"] { background: #383835; }
+  .uptime-candle[data-status="pending"] { background: #292928; }
+
+  .uptime-candle:is(:hover, :has(+ .uptime-candle:hover), .uptime-candle:hover + .uptime-candle, [data-emphasized]) {
+    background: #fff;
+  }
+
+  .uptime-candle[data-status="failed"]:is(:hover, :has(+ .uptime-candle:hover), .uptime-candle:hover + .uptime-candle, [data-emphasized]) {
+    background: #ffa492;
+  }
+
+  .uptime-candle:is([data-status="empty"], [data-status="pending"]):is(:hover, :has(+ .uptime-candle:hover), .uptime-candle:hover + .uptime-candle, [data-emphasized]) {
+    background: #555553;
+  }
+
+  .uptime-candle-tip {
+    position: absolute;
+    z-index: 2;
+    left: clamp(min(7.5rem, 50%), var(--candle-center), max(50%, 100% - 7.5rem));
+    bottom: calc(100% + 8px);
+    display: grid;
+    width: max-content;
+    max-width: min(100%, 15rem);
+    gap: 3px;
+    padding: 6px 9px;
+    transform: translateX(-50%);
+    border: 1px solid var(--color-border);
+    border-radius: 6px;
+    background: #262624;
+    color: var(--color-ink);
+    font-size: 12px;
+    line-height: 1.4;
+    pointer-events: none;
+  }
+
+  .uptime-candle-tip > span { color: var(--color-muted); }
+  .uptime-candle-tip strong { font-weight: 570; }
+  .monitor-history .uptime-candles {
+    --uptime-candle-height: 19px;
+    --uptime-candle-gap: 2px;
+    z-index: 1;
+    margin-inline-end: 27px;
+  }
+  .monitor-history .uptime-candle { border-radius: 1px; }
+  .monitor-row:has(.monitor-history .uptime-candles:is(:hover, :focus-within)) { z-index: 2; }
+  .analytics-uptime-history { border-bottom: 1px solid var(--workspace-rule); }
+  .analytics-uptime-history :is(.uptime-candles, .uptime-candle-axis) { max-width: 680px; }
+  .uptime-candle-empty { margin-top: 8px; }
+
+  .uptime-candle-axis {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 9px;
+    color: var(--color-muted);
+    font-size: 12px;
+  }
+
+  .uptime-candle-axis :last-child { text-align: end; }
+
+  @media (max-width: 540px) {
+    .uptime-candles { --uptime-candle-height: 20px; --uptime-candle-gap: 2px; }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .uptime-candle {
+      animation: uptime-candle-rise .34s var(--ease-argus) backwards;
+      transition: transform .2s var(--ease-argus), background .2s;
+    }
+
+    .uptime-candle:is(:hover, :has(+ .uptime-candle:hover), .uptime-candle:hover + .uptime-candle, [data-emphasized]) {
+      transform: scaleY(1.16);
+    }
+
+    @keyframes uptime-candle-rise { from { opacity: 0; transform: scaleY(.14); } }
+  }
+}
