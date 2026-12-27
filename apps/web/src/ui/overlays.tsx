@@ -11,12 +11,13 @@ import {
 
 type DialogProps = {
   open: boolean;
+  busy?: boolean;
   onClose: () => void;
   title: string;
   children: ReactNode;
 };
 
-export function Dialog({ open, onClose, title, children }: DialogProps) {
+export function Dialog({ open, busy = false, onClose, title, children }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
@@ -30,13 +31,16 @@ export function Dialog({ open, onClose, title, children }: DialogProps) {
     <dialog
       ref={ref}
       aria-labelledby={titleId}
+      onCancel={(event) => {
+        if (busy) event.preventDefault();
+      }}
       onClose={(event) => {
         if (open && !event.currentTarget.open) onClose();
       }}
     >
       <div className="mb-4 flex items-center justify-between gap-3">
         <h2 id={titleId}>{title}</h2>
-        <button type="button" aria-label="Close" onClick={onClose}>
+        <button type="button" aria-label="Close" disabled={busy} onClick={onClose}>
           <X size={20} aria-hidden />
         </button>
       </div>

@@ -5,8 +5,7 @@ import { apiBasePath } from "./src/api/client.ts";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  envDir: false,
-  envPrefix: [],
+  envPrefix: ["VITE_GOOGLE_CLIENT_ID"],
   server: {
     port: 5173,
     strictPort: true,

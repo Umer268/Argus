@@ -83,7 +83,9 @@ test("sends verification emails with an idempotency key separate from incident a
   const key = createEmailVerificationIdempotencyKey(notificationId);
   fetchMock.mockResolvedValueOnce(Response.json({ id: "verification-message-id" }));
   const provider = await getProvider();
-  expect(await provider.sendEmail({ ...email, idempotencyKey: key }, new Date())).toMatchObject({ kind: "accepted" });
+  const dispatch = vi.fn();
+  expect(await provider.sendEmail({ ...email, idempotencyKey: key }, new Date(), dispatch)).toMatchObject({ kind: "accepted" });
+  expect(dispatch).toHaveBeenCalledExactlyOnceWith();
   expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("Idempotency-Key"))
     .toBe(`argus-email-verification/${notificationId}`);
   expect(key).not.toBe(email.idempotencyKey);
@@ -205,15 +207,17 @@ test("allows only the exact test recipient and never redirects another recipient
 
 test("rejects unsafe headers, invalid keys and invalid attempt timestamps before sending", async () => {
   const provider = await getProvider();
+  const dispatch = vi.fn();
   expect(await provider.sendEmail({ ...email, subject: "Incident\r\nBcc: other@example.test" }, new Date())).toEqual({
     kind: "permanent_failure", code: "validation_error",
   });
-  expect(await provider.sendEmail({ ...email, idempotencyKey: "random-key" }, new Date())).toEqual({
+  expect(await provider.sendEmail({ ...email, idempotencyKey: "random-key" }, new Date(), dispatch)).toEqual({
     kind: "permanent_failure", code: "invalid_idempotency_key",
   });
   for (const invalidDate of [new Date(NaN), new Date(Date.now() + 60_000)]) {
-    expect(await provider.sendEmail(email, invalidDate)).toEqual({ kind: "permanent_failure", code: "validation_error" });
+    expect(await provider.sendEmail(email, invalidDate, dispatch)).toEqual({ kind: "permanent_failure", code: "validation_error" });
   }
+  expect(dispatch).not.toHaveBeenCalled();
   expect(fetchMock).not.toHaveBeenCalled();
 });
 

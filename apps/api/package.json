@@ -7,6 +7,7 @@
     "dist"
   ],
   "scripts": {
+    "auth:local": "node scripts/auth-local.mjs",
     "dev": "pnpm --filter @argus/logger --filter @argus/database --filter @argus/email run build && node scripts/openapi.mjs --bundle-only && tsx watch src/index.ts",
     "build": "tsc && node scripts/openapi.mjs",
     "docs:sync": "tsc && node scripts/openapi.mjs --sync",

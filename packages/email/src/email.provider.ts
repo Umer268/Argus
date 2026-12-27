@@ -10,7 +10,7 @@ export interface EmailProvider {
    * Persist firstAttemptAt before the first send and reuse it with the original payload on every retry.
    * A payload conflict or expired window requires reconciliation before another send.
    */
-  sendEmail(input: SendEmailInput, firstAttemptAt: Date): Promise<SendEmailResult>;
+  sendEmail(input: SendEmailInput, firstAttemptAt: Date, onDispatch?: () => void): Promise<SendEmailResult>;
 }
 
 export function createNotificationIdempotencyKey(notificationId: string): string {

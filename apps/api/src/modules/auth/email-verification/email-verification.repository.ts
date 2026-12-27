@@ -18,7 +18,7 @@ interface ChallengeOptions {
   globalDailyLimit: number;
 }
 
-type IssueResult = { status: "issued" }
+type IssueResult = { status: "issued"; resendAfterSeconds?: number }
   | { status: "verification_in_progress" | "cooldown" | "rate_limited"; retryAfterSeconds: number };
 
 type ChallengeState = "pending" | "validated";
@@ -60,28 +60,33 @@ end
 
 redis.call('ZREMRANGEBYSCORE', KEYS[2], '-inf', nowMs - window)
 local recent = redis.call('ZRANGE', KEYS[2], 0, -1, 'WITHSCORES')
-if #recent >= 6 then
-  return {'rate_limited', math.ceil((tonumber(recent[2]) + window - nowMs) / 1000)}
-end
+local waitMs = 0
+local reason = 'cooldown'
 if #recent > 0 then
-  local cooldownRemaining = tonumber(recent[#recent]) + tonumber(ARGV[4]) * 1000 - nowMs
-  if cooldownRemaining > 0 then
-    return {'cooldown', math.ceil(cooldownRemaining / 1000)}
-  end
+  waitMs = tonumber(recent[#recent]) + tonumber(ARGV[4]) * 1000 - nowMs
+end
+if #recent >= 6 then
+  reason = 'rate_limited'
+  waitMs = math.max(waitMs, tonumber(recent[2]) + window - nowMs)
 end
 
 if KEYS[4] then
   redis.call('ZREMRANGEBYSCORE', KEYS[4], '-inf', nowMs - window)
   if redis.call('ZCARD', KEYS[4]) >= tonumber(ARGV[6]) then
     local firstAttempt = redis.call('ZRANGE', KEYS[4], 0, 0, 'WITHSCORES')
-    return {'rate_limited', math.ceil((tonumber(firstAttempt[2]) + window - nowMs) / 1000)}
+    reason = 'rate_limited'
+    waitMs = math.max(waitMs, tonumber(firstAttempt[2]) + window - nowMs)
   end
 end
 
 redis.call('ZREMRANGEBYSCORE', KEYS[3], '-inf', nowMs - dailyWindow)
 if redis.call('ZCARD', KEYS[3]) >= tonumber(ARGV[5]) then
   local oldest = redis.call('ZRANGE', KEYS[3], 0, 0, 'WITHSCORES')
-  return {'rate_limited', math.ceil((tonumber(oldest[2]) + dailyWindow - nowMs) / 1000)}
+  reason = 'rate_limited'
+  waitMs = math.max(waitMs, tonumber(oldest[2]) + dailyWindow - nowMs)
+end
+if waitMs > 0 then
+  return {reason, math.ceil(waitMs / 1000)}
 end
 
 local digest = ARGV[2]
@@ -93,6 +98,11 @@ redis.call('PEXPIRE', KEYS[2], window)
 if ARGV[2] ~= '' or ARGV[7] == 'reserve' then
   redis.call('ZADD', KEYS[3], nowMs, ARGV[1])
   redis.call('PEXPIRE', KEYS[3], dailyWindow)
+end
+-- The third request fills the hourly window, even for a placeholder challenge.
+if #recent == 4 then
+  local remaining = math.ceil((tonumber(recent[2]) + window - nowMs) / 1000)
+  if remaining > tonumber(ARGV[4]) then return {'issued', remaining} end
 end
 return {'issued'}
 `;
@@ -180,7 +190,10 @@ export function createEmailVerificationRepository(redis: EmailVerificationRedis,
     const reply = await connection.eval(issueScript, { keys, arguments: args });
     if (Array.isArray(reply)) {
       const [status, retryAfterSeconds] = reply;
-      if (status === "issued") return { status };
+      if (status === "issued" && retryAfterSeconds === undefined) return { status };
+      if (status === "issued" && Number.isSafeInteger(retryAfterSeconds) && retryAfterSeconds > 0) {
+        return { status, resendAfterSeconds: retryAfterSeconds };
+      }
       if ((status === "cooldown" || status === "rate_limited" || status === "verification_in_progress") &&
         typeof retryAfterSeconds === "number" && Number.isSafeInteger(retryAfterSeconds) && retryAfterSeconds > 0) {
         return { status, retryAfterSeconds };

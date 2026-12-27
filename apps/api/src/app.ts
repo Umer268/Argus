@@ -41,7 +41,7 @@ export function createApp(
     }
     next();
   });
-  app.use("/api/v1/auth", createAuthRoutes(db, redis, scheduleDelivery));
+  app.use("/api/v1/auth", createAuthRoutes(db, redis, scheduleDelivery, logger));
   app.use(cors({
     origin: (origin, callback) => callback(null, Boolean(env.FRONTEND_ORIGIN && origin === env.FRONTEND_ORIGIN)),
     methods: ["GET", "POST", "PATCH", "DELETE"],

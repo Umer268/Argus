@@ -22,7 +22,7 @@ function createEmailProvider(config: EmailConfig): EmailProvider {
   const timeoutMs = config.EMAIL_PROVIDER_TIMEOUT_MS;
 
   return {
-    async sendEmail({ sender, recipient, subject, html, text, idempotencyKey }, firstAttemptAt) {
+    async sendEmail({ sender, recipient, subject, html, text, idempotencyKey }, firstAttemptAt, onDispatch) {
       if (config.EMAIL_DELIVERY_MODE === "test" && recipient !== config.RESEND_TEST_RECIPIENT) {
         return { kind: "permanent_failure", code: "test_recipient_mismatch" };
       }
@@ -42,6 +42,7 @@ function createEmailProvider(config: EmailConfig): EmailProvider {
       }
 
       const signal = AbortSignal.timeout(timeoutMs);
+      onDispatch?.();
       try {
         const { data, error, headers } = await resend.emails.send(
           { from: sender, to: recipient, subject, html, text },

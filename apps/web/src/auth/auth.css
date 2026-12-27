@@ -1,0 +1,68 @@
+.auth-page {
+  position: relative;
+  isolation: isolate;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 30px 0 max(30px, 5dvh);
+  background: #0b0b0b;
+  color: #eeede9;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  overflow: clip;
+}
+
+.auth-page .landing-wave { height: 560px; opacity: .56; }
+
+.auth-card {
+  width: min(420px, 92vw);
+  background: #111110;
+  border-color: #292928;
+  padding: 32px;
+  margin-bottom: 22px;
+}
+
+.auth-card .brand { font-size: 26px; color: white; width: fit-content; }
+.auth-card h1 { font-size: 27px; line-height: 1.22; margin: 32px 0 12px; }
+.auth-card p { color: #aaa9a6; line-height: 1.6; margin-top: 6px; overflow-wrap: anywhere; }
+.auth-card form { display: grid; gap: 16px; margin: 24px 0; }
+.auth-card label { color: #dddcd7; }
+.auth-card input { border-color: #353533; }
+.auth-card input[type="password"], .auth-card input:has(+ .visibility) { padding-right: 46px; }
+.auth-card .btn { width: 100%; height: 43px; }
+.auth-card a:not(.brand), .auth-card .text-button { color: #eeede9; text-decoration: underline; text-underline-offset: 4px; }
+.auth-card .text-button { width: fit-content; }
+.auth-card .auth-back { display: inline-block; margin-top: 22px; }
+.auth-card .visibility { position: absolute; right: 0; top: 0; height: 100%; width: 44px; display: grid; place-items: center; color: #bcbcb8; }
+.auth-card .forgot { justify-self: end; margin-top: -6px; font-size: 13px; }
+.auth-card .separator { display: flex; align-items: center; gap: 12px; color: #aaa9a6; font-size: 13px; }
+.auth-card .separator::before, .auth-card .separator::after { content: ""; height: 1px; background: #353533; flex: 1; }
+.auth-card .google {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  margin: 18px 0 24px;
+}
+
+.google-button {
+  width: 100%;
+  min-width: 0;
+  border-radius: 4px;
+  overflow: clip;
+}
+
+.google-button:empty { height: 0; }
+.google-button:has(:focus-visible) {
+  outline: 2px solid var(--color-paper);
+  outline-offset: 3px;
+}
+.auth-card .otp { font: 21px var(--font-mono); letter-spacing: .42em; text-align: center; }
+.auth-card .timers { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; color: #aaa9a6; font-size: 13px; }
+.auth-card [role="alert"] { color: #f59983; }
+.auth-card .field span { font-size: 13px; }
+.auth-card .field input:focus-visible { outline-offset: 1px; }
+
+@media (max-width: 620px) {
+  .auth-card { padding: 24px; }
+  .auth-card input { font-size: 16px; }
+}

@@ -1,5 +1,7 @@
 import { Activity, Plus, Search, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useLocation, useNavigate } from "react-router";
+import { useAuth } from "../auth/AuthProvider";
 import { Badge, Button, Card, EmptyState, Input, StatusIndicator } from "../ui";
 import { CreateMonitorDialog } from "./CreateMonitorDialog";
 import { IncidentDetails } from "./IncidentDetails";
@@ -14,15 +16,30 @@ const tabs = [
 type Tab = (typeof tabs)[number]["id"];
 
 export function MonitoringDemo() {
+  const auth = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
   const [monitors, setMonitors] = useState(initialMonitors);
   const [selectedId, setSelectedId] = useState(initialMonitors[0].id);
   const [tab, setTab] = useState<Tab>("monitors");
   const [query, setQuery] = useState("");
   const [range, setRange] = useState<DemoRange>("24h");
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(location.state?.createMonitor === true);
   const frame = useRef<HTMLElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
-  const nextId = useRef(initialMonitors.length + 1);
+
+  useEffect(() => {
+    if (location.state?.createMonitor === true) {
+      navigate("/#demo", { replace: true });
+    }
+  }, [location.state, navigate]);
+
+  useEffect(() => {
+    if (creating && auth.status === "unauthenticated") {
+      setCreating(false);
+      navigate("/signin", { state: { createMonitor: true } });
+    }
+  }, [auth.status, creating, navigate]);
 
   useEffect(() => {
     const section = frame.current;
@@ -71,12 +88,12 @@ export function MonitoringDemo() {
     selectTab(next, true);
   }
 
-  function createMonitor(values: Omit<DemoMonitor, "id" | "typicalLatency">) {
-    const id = nextId.current++;
-    setMonitors((current) => [...current, { id, typicalLatency: 102 + id * 2, ...values }]);
-    setSelectedId(id);
-    setCreating(false);
-    selectTab("monitors");
+  function openNewMonitor() {
+    if (auth.status === "authenticated") {
+      setCreating(true);
+    } else if (auth.status === "unauthenticated") {
+      navigate("/signin", { state: { createMonitor: true } });
+    }
   }
 
   function togglePause(monitor: DemoMonitor) {
@@ -110,7 +127,7 @@ export function MonitoringDemo() {
           </div>
           <div className="demo-actions">
             <Badge>Demo data</Badge>
-            <Button size="small" onClick={() => setCreating(true)}>
+            <Button size="small" disabled={auth.status === "loading"} onClick={openNewMonitor}>
               <Plus aria-hidden size={17} strokeWidth={1.8} />
               New monitor
             </Button>
@@ -171,7 +188,9 @@ export function MonitoringDemo() {
           </article>
         </div>
       </Card>
-      <CreateMonitorDialog open={creating} onClose={() => setCreating(false)} onCreate={createMonitor} />
+      {creating && auth.status === "authenticated" && (
+        <CreateMonitorDialog key={auth.user.id} onClose={() => setCreating(false)} />
+      )}
     </section>
   );
 }

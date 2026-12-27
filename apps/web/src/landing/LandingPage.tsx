@@ -1,7 +1,9 @@
 import { Menu } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { Link } from "react-router";
+import { useAuth } from "../auth/AuthProvider";
 import { Brand } from "../layouts";
+import { Skeleton } from "../ui";
 import { MonitoringDemo } from "./MonitoringDemo";
 import { WaveBackground } from "./WaveBackground";
 
@@ -19,6 +21,7 @@ function SectionLinks({ onClick }: { onClick?: () => void }) {
 }
 
 function LandingHeader() {
+  const { status } = useAuth();
   const menu = useRef<HTMLDetailsElement>(null);
   const trigger = useRef<HTMLElement>(null);
 
@@ -50,7 +53,13 @@ function LandingHeader() {
             <SectionLinks onClick={closeMenu} />
           </nav>
         </details>
-        <Link to="/signin" className="btn small secondary">Login</Link>
+        {status === "loading" ? (
+          <Skeleton className="h-9 w-20" />
+        ) : (
+          <Link to={status === "authenticated" ? "/app/dashboard" : "/signin"} className="btn small secondary">
+            {status === "authenticated" ? "Dashboard" : "Login"}
+          </Link>
+        )}
       </div>
     </header>
   );
@@ -105,7 +114,7 @@ function HowItWorks() {
 const questions = [
   {
     question: "Does this demo send real requests?",
-    answer: "No. All checks, incidents and emails here are simulated. Monitors you add disappear when you refresh the page.",
+    answer: "The sample checks and incidents are simulated. When you sign in and use New monitor, Argus saves the monitor to your account and schedules real checks.",
   },
   {
     question: "Which HTTP methods can I use?",

@@ -1,4 +1,5 @@
 import cors from "cors";
+import type { createLogger } from "@argus/logger";
 import { json, Router, type RequestHandler } from "express";
 import { env, loadEmailVerificationSettings } from "../../config/env.js";
 import { createRequireAuth } from "../../middleware/auth.middleware.js";
@@ -45,6 +46,7 @@ export function createAuthRoutes(
   db: Parameters<typeof createAuthController>[0],
   redis: GoogleChallengeRedis & RateLimitRedis & EmailVerificationRedis,
   scheduleDelivery?: (deliver: () => Promise<void>) => void,
+  logger?: Pick<ReturnType<typeof createLogger>, "info">,
 ) {
   const router = Router();
   const requireAuth = createRequireAuth(db);
@@ -52,10 +54,10 @@ export function createAuthRoutes(
   const controller = createAuthController(db, redis, settings && {
     ttlSeconds: settings.ttlSeconds, resendCooldownSeconds: settings.resendCooldownSeconds,
     verification: createEmailVerificationService({ db, redis, settings }),
-  }, settings && createPasswordResetService({ db, redis, settings }), scheduleDelivery);
+  }, settings && createPasswordResetService({ db, redis, settings }), scheduleDelivery, logger);
   const rateLimit = createAuthRateLimiters(redis, {
     maxRequests: env.EMAIL_OTP_IP_MAX_REQUESTS, windowMs: env.EMAIL_OTP_IP_WINDOW_SECONDS * 1_000,
-  });
+  }, (requestId, category) => logger?.info("Signup email", { requestId, stage: "ip_limit", category }));
   const cookieRequest = [requireFrontendOrigin, requireJson];
   const emptyBody = validateBody(emptyAuthBodySchema);
 

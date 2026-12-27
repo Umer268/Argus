@@ -117,14 +117,53 @@ test("runs public OTP signup, password login, refresh rotation, and logout over 
 });
 
 test("registered and out-of-allowlist addresses receive generic responses without using the delivery budget", async () => {
+  const log = vi.spyOn(api.logger, "info");
   const existing = await api.createPasswordUser(registration);
   const challengeId = await requestOtp(" " + email.toUpperCase() + " ");
   await requestOtp(otherEmail);
   expect(sendEmail).not.toHaveBeenCalled();
   expect(await redis.zCard(emailVerificationGlobalIssuanceKey)).toBe(0);
-  await api.post("/signup/request-otp", { body: { email } }).expect(429).expect("Retry-After", /^[1-9]\d*$/);
+  const limited = await api.post("/signup/request-otp", { body: { email } }).expect(429).expect("Retry-After", /^[1-9]\d*$/);
+  expect(log).toHaveBeenCalledWith("Signup email", {
+    requestId: expect.any(String), stage: "eligibility", category: "account_exists",
+  });
+  expect(log).toHaveBeenCalledWith("Signup email", {
+    requestId: expect.any(String), stage: "eligibility", category: "test_recipient_mismatch",
+  });
+  expect(log).toHaveBeenCalledWith("Signup email", {
+    requestId: limited.headers["x-request-id"], stage: "issuance", category: "cooldown",
+  });
+  const entries = JSON.stringify(log.mock.calls);
+  for (const value of [email, otherEmail, challengeId, registration.password]) {
+    expect(entries.includes(value)).toBe(false);
+  }
   await submitSignup(challengeId, "123456").expect(400, { error: "invalid_signup_otp" });
   expect(await findUserByEmail(db, email)).toEqual(existing);
+});
+
+test("distinguishes local validation from a Resend failure without logging message contents", async () => {
+  const log = vi.spyOn(api.logger, "info");
+  sendEmail.mockResolvedValueOnce({ kind: "permanent_failure", code: "invalid_idempotency_key" });
+  const first = await requestOtp();
+  expect(log).toHaveBeenCalledWith("Signup email", {
+    requestId: expect.any(String), stage: "provider_preflight", category: "invalid_idempotency_key",
+  });
+  await ageIssuances(65);
+  sendEmail.mockImplementationOnce(async (_input, _started, onDispatch) => {
+    onDispatch?.();
+    return { kind: "permanent_failure", code: "authentication_error" };
+  });
+  const second = await requestOtp();
+  expect(log).toHaveBeenCalledWith("Signup email", {
+    requestId: expect.any(String), stage: "resend", category: "dispatch_started",
+  });
+  expect(log).toHaveBeenCalledWith("Signup email", {
+    requestId: expect.any(String), stage: "resend", category: "authentication_error",
+  });
+  const entries = JSON.stringify(log.mock.calls).replace(/[0-9a-f-]{36}/g, "");
+  for (const value of [email, first, second, sentCode(), process.env.RESEND_API_KEY!]) {
+    expect(entries.includes(value)).toBe(false);
+  }
 });
 
 test("HTTP signup rejects malformed codes and codes issued to a different email", async () => {
@@ -202,9 +241,12 @@ test("OTP HTTP requests enforce the normalized hourly email limit and the rollin
   await ageIssuances(65);
   await requestOtp();
   await ageIssuances(65);
-  await requestOtp();
-  await ageIssuances(65);
-  await api.post("/signup/request-otp", { body: { email } }).expect(429).expect("Retry-After", /^[1-9]\d*$/);
+  const third = await api.post("/signup/request-otp", { body: { email } }).expect(202);
+  const wait = Number(third.headers["retry-after"]);
+  expect(wait).toBeGreaterThan(60);
+  const blocked = await api.post("/signup/request-otp", { body: { email } }).expect(429);
+  expect(Number(blocked.headers["retry-after"])).toBeGreaterThanOrEqual(wait - 1);
+  expect(Number(blocked.headers["retry-after"])).toBeLessThanOrEqual(wait);
   await ageIssuances(3_601);
 
   await redis.zAdd(emailVerificationGlobalIssuanceKey, Array.from({ length: 27 }, () => ({
@@ -240,7 +282,7 @@ test("issuance normalizes the address, sends the OTP, and stores only its digest
   expect(ttlMs).toBeLessThanOrEqual(600_000);
   expect(sendEmail).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
     recipient: email, idempotencyKey: `argus-email-verification/${challengeId}`, text: expect.stringContaining("10 minutes"),
-  }), expect.any(Date));
+  }), expect.any(Date), expect.any(Function));
 
   expect(await findUserByEmail(db, email)).toBeNull();
   expect(await service.verifySignupOtp(email, challengeId, otp)).toEqual({ status: "verified", email, challengeId });
@@ -301,7 +343,9 @@ test("the cooldown and rolling hourly limit apply across case variants and simul
   await ageIssuances(65);
   await issue();
   await ageIssuances(65);
-  await issue();
+  const third = await service.requestSignupOtp(email);
+  expect(third).toMatchObject({ status: "sent", resendAfterSeconds: expect.any(Number) });
+  if (third.status === "sent") expect(third.resendAfterSeconds).toBeGreaterThan(60);
   await ageIssuances(65);
   expect(await service.requestSignupOtp(email)).toMatchObject({ status: "rate_limited", retryAfterSeconds: expect.any(Number) });
   expect(sendEmail).toHaveBeenCalledTimes(3);

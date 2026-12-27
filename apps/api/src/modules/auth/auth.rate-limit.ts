@@ -31,10 +31,14 @@ export const authRateLimitConfig = {
   refresh: { namespace: "auth:refresh:ip", maxRequests: 60, windowMs: minute, identifier: ipIdentifier },
 } satisfies Record<string, RateLimitConfig>;
 
-export function createAuthRateLimiters(redis: RateLimitRedis, otpIpLimit: Pick<RateLimitConfig, "maxRequests" | "windowMs">) {
+export function createAuthRateLimiters(
+  redis: RateLimitRedis,
+  otpIpLimit: Pick<RateLimitConfig, "maxRequests" | "windowMs">,
+  onSignupBlocked?: RateLimitConfig["onBlocked"],
+) {
   return {
     requestSignupOtpIp: createRateLimiter(redis, {
-      namespace: "auth:signup:otp:ip", ...otpIpLimit, identifier: ipIdentifier,
+      namespace: "auth:signup:otp:ip", ...otpIpLimit, identifier: ipIdentifier, onBlocked: onSignupBlocked,
     }),
     forgotPasswordIp: createRateLimiter(redis, {
       namespace: "auth:password-reset:issuance:ip", ...otpIpLimit, identifier: ipIdentifier,

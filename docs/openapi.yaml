@@ -54,6 +54,12 @@ paths:
       responses:
         "202":
           description: Request accepted for processing.
+          headers:
+            Retry-After:
+              description: Seconds until the next request when the hourly email limit exceeds the resend cooldown.
+              schema:
+                type: integer
+                minimum: 61
           content:
             application/json:
               schema:
@@ -145,6 +151,12 @@ paths:
       responses:
         "202":
           description: Request accepted for processing.
+          headers:
+            Retry-After:
+              description: Seconds until the next request when the hourly email limit exceeds the resend cooldown.
+              schema:
+                type: integer
+                minimum: 61
           content:
             application/json:
               schema:

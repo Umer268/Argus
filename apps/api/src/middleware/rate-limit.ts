@@ -12,6 +12,7 @@ export interface RateLimitConfig {
   maxRequests: number;
   windowMs: number;
   identifier: (request: Request) => string | undefined;
+  onBlocked?: (requestId: string | undefined, category: "rate_limited" | "rate_limit_unavailable") => void;
 }
 
 const fixedWindowScript = `
@@ -74,11 +75,13 @@ export function createRateLimiter(redis: RateLimitRedis, config: RateLimitConfig
       }
 
       if (result[0] === 0) {
+        config.onBlocked?.(response.get("X-Request-ID"), "rate_limited");
         response.set("Retry-After", String(Math.max(1, Math.ceil(result[1] / 1_000))));
         response.status(429).json({ error: "rate_limit_exceeded" });
         return;
       }
     } catch {
+      config.onBlocked?.(response.get("X-Request-ID"), "rate_limit_unavailable");
       response.status(503).json({ error: "rate_limit_unavailable" });
       return;
     }

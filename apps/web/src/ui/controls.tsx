@@ -45,19 +45,23 @@ export function Input({
   label,
   error,
   id,
+  endAdornment,
   ...props
-}: FieldProps & ComponentPropsWithRef<"input">) {
+}: FieldProps & ComponentPropsWithRef<"input"> & { endAdornment?: ReactNode }) {
   const generatedId = useId();
   const fieldId = id ?? generatedId;
   const description = [props["aria-describedby"], error && `${fieldId}-error`].filter(Boolean);
+  const input = (
+    <input
+      {...props}
+      id={fieldId}
+      aria-invalid={error ? true : props["aria-invalid"]}
+      aria-describedby={description.join(" ") || undefined}
+    />
+  );
   return (
     <Field label={label} error={error} id={fieldId}>
-      <input
-        {...props}
-        id={fieldId}
-        aria-invalid={error ? true : props["aria-invalid"]}
-        aria-describedby={description.join(" ") || undefined}
-      />
+      {endAdornment ? <div className="relative">{input}{endAdornment}</div> : input}
     </Field>
   );
 }

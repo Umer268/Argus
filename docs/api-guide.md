@@ -62,6 +62,8 @@ Disable repeated submissions while writes or refresh are in flight. Preserve the
 
 Request a signup challenge for the user's address. The 202 response includes `challengeId`, `expiresInSeconds` and `resendCooldownSeconds`. It represents request acceptance. Argus keeps account existence private and applies provider and recipient rules.
 
+For signup and password reset, use the longer of `resendCooldownSeconds` and the optional `Retry-After` header on a 202 response. The third request within an hour can extend the wait. A 429 on resend leaves the current challenge available for verification until it expires.
+
 ```js
 const challenge = await api("/auth/signup/request-otp", {
   method: "POST", body: { email },

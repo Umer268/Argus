@@ -151,7 +151,21 @@ test.each(["nonexistent", "unverified", "Google-only", "outside test recipient"]
     }
 
     const before = await findUserCredentialsByEmail(db, target);
-    const challengeId = expectAccepted(await forgot(target).expect(202).expect("Cache-Control", "no-store"));
+    const log = vi.spyOn(api.logger, "info");
+    const response = await forgot(target).expect(202).expect("Cache-Control", "no-store");
+    const challengeId = expectAccepted(response);
+    const category = {
+      nonexistent: "account_missing",
+      unverified: "email_unverified",
+      "Google-only": "password_unavailable",
+      "outside test recipient": "test_recipient_mismatch",
+    }[account];
+    await vi.waitFor(() => expect(log).toHaveBeenCalledWith("Password reset email", {
+      requestId: response.headers["x-request-id"], stage: "eligibility", category,
+    }));
+    const entries = JSON.stringify(log.mock.calls);
+    expect(entries.includes(target)).toBe(false);
+    expect(entries.includes(challengeId)).toBe(false);
     await forgot(target.toUpperCase()).expect(429).expect("Retry-After", /^[1-9]\d*$/);
     await submit({ challengeId, otp: "000000" }, target).expect(400, invalid);
     expect(sendEmail).not.toHaveBeenCalled();
@@ -228,7 +242,10 @@ test("enforces resend cooldown, an hourly three-issuance limit, and replacement 
   const second = await challenge();
   await submit(first).expect(400, invalid);
   await makeResendDue();
-  const third = await challenge();
+  const response = await forgot().expect(202);
+  expect(Number(response.headers["retry-after"])).toBeGreaterThan(60);
+  const challengeId = expectAccepted(response);
+  const third = { challengeId, otp: await issuedCode(challengeId) };
   await submit(second).expect(400, invalid);
   await makeResendDue();
   await forgot().expect(429).expect("Retry-After", /^[1-9]\d*$/);

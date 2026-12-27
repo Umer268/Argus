@@ -1,4 +1,5 @@
 import { parseCookie } from "cookie";
+import type { createLogger } from "@argus/logger";
 import type { CookieOptions, RequestHandler } from "express";
 import { env } from "../../config/env.js";
 import { sendUnauthorized } from "../../middleware/auth.middleware.js";
@@ -41,16 +42,21 @@ export function createAuthController(
   scheduleDelivery: (deliver: () => Promise<void>) => void = (deliver) => {
     setImmediate(() => void deliver().catch(() => {}));
   },
+  logger?: Pick<ReturnType<typeof createLogger>, "info">,
 ) {
   const forgotPasswordHandler: RequestHandler<Record<string, string>, unknown, ForgotPasswordInput> =
     async (request, response) => {
-      const result = await passwordReset?.requestPasswordReset(request.body.email);
+      const requestId = response.get("X-Request-ID");
+      const diagnose = (stage: string, category: string) => logger?.info("Password reset email", { requestId, stage, category });
+      if (!passwordReset) diagnose("configuration", "verification_unavailable");
+      const result = await passwordReset?.requestPasswordReset(request.body.email, diagnose);
       if (result && "retryAfterSeconds" in result) {
         response.set("Retry-After", String(result.retryAfterSeconds));
         response.status(429).json({ error: "rate_limit_exceeded" });
         return;
       }
       if (result?.deliver) {
+        if (result.resendAfterSeconds) response.set("Retry-After", String(result.resendAfterSeconds));
         const deliver = result.deliver;
         response.once("finish", () => scheduleDelivery(deliver));
       }
@@ -74,14 +80,18 @@ export function createAuthController(
 
   const requestSignupOtpHandler: RequestHandler<Record<string, string>, unknown, RequestSignupOtpInput> =
     async (request, response) => {
+      const requestId = response.get("X-Request-ID");
+      const diagnose = (stage: string, category: string) => logger?.info("Signup email", { requestId, stage, category });
       if (!signupOtp) {
+        diagnose("configuration", "verification_unavailable");
         response.status(503).json({ error: "signup_unavailable" });
         return;
       }
       let result;
       try {
-        result = await signupOtp.verification.requestSignupOtp(request.body.email);
+        result = await signupOtp.verification.requestSignupOtp(request.body.email, diagnose);
       } catch {
+        diagnose("controller", "request_failed");
         response.status(503).json({ error: "signup_unavailable" });
         return;
       }
@@ -89,6 +99,7 @@ export function createAuthController(
         response.set("Retry-After", String(result.retryAfterSeconds));
         response.status(429).json({ error: "rate_limit_exceeded" });
       } else if ("challengeId" in result) {
+        if (result.resendAfterSeconds) response.set("Retry-After", String(result.resendAfterSeconds));
         if (result.deliver) {
           const deliver = result.deliver;
           response.once("finish", () => scheduleDelivery(deliver));
