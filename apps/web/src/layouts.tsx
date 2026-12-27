@@ -10,9 +10,10 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useRef, type MouseEvent } from "react";
-import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
+import { Link, NavLink, Outlet, useLocation } from "react-router";
 import type { User } from "./api/client";
-import { useAuth } from "./auth/AuthProvider";
+import { profileInitials } from "./auth/profile";
+import { useSignOut } from "./auth/useSignOut";
 
 export function Brand({ size = 32 }: { size?: number }) {
   return (
@@ -59,8 +60,6 @@ function WorkspaceRail({ user, signOut, closeMenu }: {
   signOut: () => void;
   closeMenu?: () => void;
 }) {
-  const initials = user.name.trim().split(/\s+/).slice(0, 2).map(name => [...name][0]).join("").toUpperCase();
-
   function followLink(event: MouseEvent<HTMLAnchorElement>) {
     if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) closeMenu?.();
   }
@@ -93,7 +92,7 @@ function WorkspaceRail({ user, signOut, closeMenu }: {
           <LogOut size={17} strokeWidth={1.7} aria-hidden /> Log out
         </button>
         <Link className="workspace-profile" to="settings" onClick={followLink} title={user.email}>
-          <span className="workspace-avatar" aria-hidden>{initials}</span>
+          <span className="workspace-avatar" aria-hidden>{profileInitials(user)}</span>
           <span className="workspace-profile-text">
             <strong>{user.name}</strong>
             <span>{user.email}</span>
@@ -105,8 +104,7 @@ function WorkspaceRail({ user, signOut, closeMenu }: {
 }
 
 export function AppLayout({ user }: { user: User }) {
-  const { logout } = useAuth();
-  const navigate = useNavigate();
+  const signOut = useSignOut();
   const { pathname } = useLocation();
   const menu = useRef<HTMLDialogElement>(null);
   const [, , section, detail] = pathname.split("/");
@@ -124,11 +122,6 @@ export function AppLayout({ user }: { user: User }) {
     mobile.addEventListener?.("change", closeOnDesktop);
     return () => mobile.removeEventListener?.("change", closeOnDesktop);
   }, []);
-
-  function signOut() {
-    navigate("/signin", { replace: true });
-    void logout();
-  }
 
   return (
     <div className="workspace">

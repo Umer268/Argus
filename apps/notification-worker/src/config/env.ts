@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { parseEmailConfig, type EmailConfig, type EnabledEmailConfig } from "@argus/email";
+import { parseEmailConfig, trustedFrontendOrigin, type EmailConfig, type EnabledEmailConfig } from "@argus/email";
 import dotenv from "dotenv";
 import { z } from "zod";
 
@@ -11,6 +11,7 @@ const workerConfigSchema = z.object({
   INCIDENT_EMAIL_30_DAY_LIMIT: positiveInteger.pipe(z.int().max(100_000)).default(600),
   DATABASE_URL: z.string().trim().refine((value) => /^postgres(?:ql)?:\/\//.test(value) && URL.canParse(value)),
   REDIS_URL: z.string().trim().pipe(z.url({ protocol: /^rediss?$/, hostname: /.+/ })),
+  FRONTEND_ORIGIN: z.string().trim().transform(trustedFrontendOrigin).optional(),
   NOTIFICATION_WORKER_CONCURRENCY: positiveInteger.pipe(z.int().max(100)).default(5),
   NOTIFICATION_RATE_LIMIT_MAX: positiveInteger.default(2),
   NOTIFICATION_RATE_LIMIT_DURATION_MS: positiveInteger.default(1_000),
@@ -62,7 +63,10 @@ export function parseNotificationWorkerConfig(settings: NodeJS.ProcessEnv): Noti
   if (worker.data.INCIDENT_EMAIL_30_DAY_LIMIT < worker.data.INCIDENT_EMAIL_DAILY_LIMIT) {
     throw new Error("INCIDENT_EMAIL_30_DAY_LIMIT must be at least INCIDENT_EMAIL_DAILY_LIMIT.");
   }
-  return { ...email, ...worker.data };
+  const origin = worker.data.FRONTEND_ORIGIN;
+  return { ...email, ...worker.data,
+    FRONTEND_ORIGIN: worker.data.NODE_ENV === "production" && !origin?.startsWith("https://") ? undefined : origin,
+  };
 }
 
 export function loadNotificationWorkerConfig(): NotificationWorkerConfig {

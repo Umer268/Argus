@@ -5,9 +5,9 @@ import { syncBuiltinESMExports } from "node:module";
 import { Readable } from "node:stream";
 
 if (process.env.ARGUS_SMOKE_MOCK === "monitor") {
-  let calls = 0;
+  const checked = new Set();
   https.request = (options, callback) => {
-    if (options.hostname !== "93.184.216.34" || options.path !== "/step58-smoke") {
+    if (options.hostname !== "93.184.216.34" || !/^\/smoke\/[a-f0-9-]{36}$/.test(options.path)) {
       throw new Error("Unexpected smoke monitor target");
     }
     const request = new EventEmitter();
@@ -15,7 +15,8 @@ if (process.env.ARGUS_SMOKE_MOCK === "monitor") {
     request.end = () => {
       pending = setImmediate(() => {
         const response = Readable.from([Buffer.from("synthetic check")]);
-        response.statusCode = ++calls === 1 ? 503 : 200;
+        response.statusCode = checked.has(options.path) ? 200 : 503;
+        checked.add(options.path);
         response.complete = true;
         callback(response);
       });

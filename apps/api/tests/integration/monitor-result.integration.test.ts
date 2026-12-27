@@ -95,9 +95,11 @@ test("opening and recovery each create one notification and outbox event across 
   const opened = await findNotificationByIncidentEvent(db, active!.id, "OPENED", "EMAIL");
   expect(opened).toMatchObject({ recipient: ownerEmail, status: "PENDING", attempts: 0 });
   expect(opened!.template_data).toEqual({
-    monitorId: monitor.id, startedAt: active!.started_at.toISOString(), detectedAt: active!.detected_at.toISOString(),
-    resolvedAt: null, failureReason: "UNEXPECTED_STATUS",
+    monitorId: monitor.id, monitorName: "Homepage", endpointOrigin: "https://example.test", httpStatus: 503,
+    startedAt: active!.started_at.toISOString(), detectedAt: active!.detected_at.toISOString(), resolvedAt: null,
+    failureReason: "UNEXPECTED_STATUS",
   });
+  expect(JSON.stringify(opened!.template_data)).not.toMatch(/private|token|secret/);
   const openedEvent = notificationOutboxEvent(INCIDENT_OPENED, active!.id, opened!.id);
   expect(await outboxEvents()).toEqual([openedEvent]);
 
@@ -125,7 +127,7 @@ test("opening and recovery each create one notification and outbox event across 
   const recovered = await findNotificationByIncidentEvent(db, resolved.id, "RESOLVED", "EMAIL");
   expect(recovered).toMatchObject({ recipient: updatedEmail, status: "PENDING", attempts: 0 });
   expect(recovered!.template_data).toEqual({
-    monitorId: monitor.id, startedAt: resolved.started_at.toISOString(), detectedAt: resolved.detected_at.toISOString(),
+    monitorId: monitor.id, monitorName: "Homepage", startedAt: resolved.started_at.toISOString(), detectedAt: resolved.detected_at.toISOString(),
     resolvedAt: resolved.resolved_at!.toISOString(),
   });
   expect(await record(107)).toBe("stored");

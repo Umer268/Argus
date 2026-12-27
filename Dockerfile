@@ -12,6 +12,7 @@ COPY apps/scheduler/package.json apps/scheduler/
 COPY apps/outbox-publisher/package.json apps/outbox-publisher/
 COPY apps/monitor-worker/package.json apps/monitor-worker/
 COPY apps/notification-worker/package.json apps/notification-worker/
+COPY apps/web/package.json apps/web/
 COPY packages/database/package.json packages/database/
 COPY packages/email/package.json packages/email/
 COPY packages/logger/package.json packages/logger/
@@ -23,7 +24,7 @@ COPY tsconfig.base.json ./
 COPY docs/openapi.yaml docs/openapi.yaml
 COPY apps/ apps/
 COPY packages/ packages/
-RUN pnpm -r run build
+RUN pnpm -r --filter '!@argus/web' run build
 RUN pnpm exec tsc --ignoreConfig --target ES2022 --module NodeNext --strict --skipLibCheck \
       --outDir /migrations-script packages/database/scripts/migrate.ts
 RUN --mount=type=cache,id=argus-pnpm,target=/pnpm/store \
@@ -67,3 +68,14 @@ COPY --from=build /artifacts/migrator/node_modules/ ./migrator/node_modules/
 COPY --from=build /migrations-script/migrate.js ./migrator/dist/migrate.js
 COPY --from=build /workspace/packages/database/migrations/ ./migrator/migrations/
 CMD ["node", "migrator/dist/migrate.js"]
+
+FROM build AS frontend
+ARG VITE_GOOGLE_CLIENT_ID
+ARG VITE_DASHBOARD_REFRESH_SECONDS=30
+RUN pnpm --filter @argus/web run build
+
+FROM nginx:1.28.3-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236 AS nginx
+COPY --from=frontend /workspace/apps/web/dist/ /srv/argus-web/
+COPY deploy/nginx/nginx.conf /etc/nginx/nginx.conf
+USER 101:101
+ENTRYPOINT ["nginx", "-g", "daemon off;"]

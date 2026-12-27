@@ -20,6 +20,9 @@ export interface PreparedNotificationEmail {
 /** Safe incident details captured at the transition. Timestamps are UTC ISO 8601 strings. */
 export interface NotificationTemplateData {
   readonly monitorId: string;
+  readonly monitorName?: string;
+  readonly endpointOrigin?: string;
+  readonly httpStatus?: number;
   readonly startedAt: string;
   readonly detectedAt: string;
   readonly resolvedAt: string | null;

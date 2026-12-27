@@ -101,7 +101,7 @@ export function UptimeCandles({ series, end, label, loading = false, hint, onAct
               className="uptime-candle"
               data-status={candle?.status ?? (series ? "empty" : "pending")}
               data-emphasized={emphasized || undefined}
-              style={{ flexGrow: candle?.width ?? 1, animationDelay: `${index * 7}ms` }}
+              style={{ flexGrow: candle?.width ?? 1, "--uptime-candle-index": index } as CSSProperties}
               onPointerEnter={() => { setKeyboard(false); setCursor(index); }}
               onPointerDown={() => { setKeyboard(false); setCursor(index); }}
             />

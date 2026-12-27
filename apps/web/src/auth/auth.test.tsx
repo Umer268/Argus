@@ -57,6 +57,19 @@ function post(index: number, path: string, body: unknown, cookies = false) {
   expect(JSON.parse(String(init?.body))).toEqual(body);
 }
 
+function mockSettingsUsage() {
+  fetchMock.mockImplementation(async url => {
+    if (url === "/api/v1/dashboard/overview?range=24h") {
+      return json({ monitor_summary: { total_monitors: 0, active_monitors: 0, paused_monitors: 0 } });
+    }
+    throw new Error("Unexpected API request");
+  });
+}
+
+function authPaths() {
+  return fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.startsWith("/api/v1/auth/"));
+}
+
 beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false }));
   HTMLDialogElement.prototype.showModal = function () { this.open = true; };
@@ -146,6 +159,7 @@ describe("New monitor on the home page", () => {
 
 describe("authentication routes", () => {
   it("redirects a protected route, signs in without an OTP and logs out", async () => {
+    mockSettingsUsage();
     const cache = renderApp("/app/settings");
     expect(screen.getByRole("status").textContent).toContain("Checking");
     expect(screen.queryByText("Settings")).toBeNull();
@@ -159,13 +173,14 @@ describe("authentication routes", () => {
     click("Sign in");
     click("Signing in…");
     await screen.findByText("/app/settings");
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await screen.findByText("Total monitors");
+    expect(authPaths()).toEqual(["/api/v1/auth/refresh", "/api/v1/auth/login"]);
     post(1, "login", { email, password: "short" }, true);
     cache.setQueryData(["private"], "old");
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     click("Log out");
     await screen.findByText("/signin");
-    post(2, "logout", {}, true);
+    post(fetchMock.mock.calls.findIndex(([url]) => url === "/api/v1/auth/logout"), "logout", {}, true);
     expect(cache.getQueryData(["private"])).toBeUndefined();
   });
 
@@ -203,10 +218,12 @@ describe("authentication routes", () => {
     fetchMock.mockReset()
       .mockResolvedValueOnce(json({ accessToken: "fresh" }))
       .mockResolvedValueOnce(json(session.user));
+    mockSettingsUsage();
     renderApp("/app/settings");
     expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();
     await screen.findByRole("heading", { name: "Settings" });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await screen.findByText("Total monitors");
+    expect(authPaths()).toEqual(["/api/v1/auth/refresh", "/api/v1/auth/me"]);
     expect(fetchMock.mock.calls[1][0]).toBe("/api/v1/auth/me");
     expect(new Headers(fetchMock.mock.calls[1][1]?.headers).get("Authorization")).toBe("Bearer fresh");
     expect(fetchMock.mock.calls[1][1]?.credentials).toBe("omit");

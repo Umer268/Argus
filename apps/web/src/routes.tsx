@@ -14,6 +14,7 @@ import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { IncidentsPage } from "./pages/IncidentsPage";
 import { IncidentDetailsPage } from "./pages/IncidentDetailsPage";
 import { NotificationsPage } from "./pages/NotificationsPage";
+import { SettingsPage } from "./pages/SettingsPage";
 
 function ProtectedApp() {
   const auth = useAuth();
@@ -54,7 +55,7 @@ export function AppRoutes() {
         <Route path="incidents" element={<IncidentsPage />} />
         <Route path="incidents/:incidentId" element={<IncidentDetailsPage />} />
         <Route path="notifications" element={<NotificationsPage />} />
-        <Route path="settings" element={<h1>Settings</h1>} />
+        <Route path="settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

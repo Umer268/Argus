@@ -4,10 +4,12 @@ import {
   type LoginInput, type RequestOptions, type Session, type User,
 } from "../api/client";
 
+export type SignInMethod = "password" | "google";
+
 export type AuthState =
   | { status: "loading" }
   | { status: "unauthenticated"; error?: ApiError; logoutFailed?: boolean }
-  | { status: "authenticated"; user: User };
+  | { status: "authenticated"; user: User; signInMethod?: SignInMethod };
 
 // Acquire the lock before fetch reads the shared cookie. Keep it until the
 // browser has processed Set-Cookie, including on login and logout.
@@ -68,28 +70,28 @@ export class AuthSession {
     this.publish({ status: "unauthenticated", error });
   }
 
-  private accept({ accessToken, user }: Session) {
+  private accept({ accessToken, user }: Session, signInMethod?: SignInMethod) {
     this.token = accessToken;
-    this.publish({ status: "authenticated", user });
+    this.publish({ status: "authenticated", user, ...(signInMethod && { signInMethod }) });
   }
 
-  private signIn(operation: () => Promise<Session>) {
+  private signIn(method: SignInMethod, operation: () => Promise<Session>) {
     const { signal } = this.lifetime;
     return withCookieLock(async () => {
       signal.throwIfAborted();
       const session = await operation();
       signal.throwIfAborted();
       this.invalidate();
-      this.accept(session);
+      this.accept(session, method);
       this.channel?.postMessage("changed");
     });
   }
 
   login = (input: LoginInput, signal?: AbortSignal) =>
-    this.signIn(() => authPost("/auth/login", input, signal));
+    this.signIn("password", () => authPost("/auth/login", input, signal));
 
   googleLogin = (credential: string, signal?: AbortSignal) =>
-    this.signIn(() => authPost("/auth/google", { credential }, signal));
+    this.signIn("google", () => authPost("/auth/google", { credential }, signal));
 
   logout = async () => {
     this.clear();
@@ -105,7 +107,7 @@ export class AuthSession {
   private refresh(): Promise<string> {
     if (this.refreshing) return this.refreshing;
     const { signal } = this.lifetime;
-    const previous = this.state.status === "authenticated" ? this.state.user : undefined;
+    const previous = this.state.status === "authenticated" ? this.state : undefined;
     const pending = withCookieLock(async () => {
       signal.throwIfAborted();
       const { accessToken } = await authPost("/auth/refresh", {}, signal);
@@ -113,8 +115,9 @@ export class AuthSession {
       // A different tab may have switched accounts since our last request.
       const user = await apiRequest<User>("/auth/me", { token: accessToken, signal });
       signal.throwIfAborted();
-      if (previous && user.id !== previous.id) this.invalidate();
-      this.accept({ accessToken, user });
+      if (previous && user.id !== previous.user.id) this.invalidate();
+      // A cookie-restored session supplies a profile but no sign-in method.
+      this.accept({ accessToken, user }, previous?.user.id === user.id ? previous?.signInMethod : undefined);
       return accessToken;
     }).catch(error => {
       if (!signal.aborted) {

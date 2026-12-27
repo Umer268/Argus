@@ -12,6 +12,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "preview": "pnpm run build && node scripts/preview.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.test.json",
     "test:unit": "vitest run tests"
   },

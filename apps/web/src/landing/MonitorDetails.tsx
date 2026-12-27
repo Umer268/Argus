@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, type CSSProperties } from "react";
 import { day, hour } from "../dashboard/format";
 import { StatusIndicator } from "../ui";
 import { LatencyChart } from "../ui/LatencyChart";
@@ -54,9 +54,10 @@ export function MonitorDetails({ monitor, range, onRange, onTogglePause, onViewI
         {history.bars.map((failed, index) => (
           <span
             key={index}
-            data-failed={failed}
+            className="uptime-candle"
+            data-status={failed ? "failed" : "healthy"}
             title={failed ? "Failed checks" : "Successful checks"}
-            style={{ animationDelay: `${index * 8}ms` }}
+            style={{ "--uptime-candle-index": index } as CSSProperties}
           />
         ))}
       </div>

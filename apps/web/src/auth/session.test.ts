@@ -56,6 +56,7 @@ it("shares a rotation across simultaneous and delayed 401 responses", async () =
     expect(init?.credentials).toBe("omit");
   }
   expect(cache.getQueryData(["private"])).toBe("first user data");
+  expect(session.snapshot()).toEqual({ status: "authenticated", user, signInMethod: "password" });
 });
 
 it("expires the session after a failed refresh", async () => {
@@ -98,7 +99,7 @@ it("isolates cache entries and pending requests on an account change", async () 
   await session.login({ ...input, email: other.email });
   late.resolve(Response.json(["old data"]));
   await expect(request).rejects.toMatchObject({ name: "AbortError" });
-  expect(session.snapshot()).toEqual({ status: "authenticated", user: other });
+  expect(session.snapshot()).toEqual({ status: "authenticated", user: other, signInMethod: "password" });
   expect(cache.getQueryData(["private"])).toBeUndefined();
 });
 

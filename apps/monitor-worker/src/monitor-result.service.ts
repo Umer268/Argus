@@ -11,7 +11,7 @@ import {
   updateMonitorStateForCheck,
   withTransaction,
   type Incident,
-  type MonitorCheckErrorType,
+  type Monitor,
   type NotificationEventType,
 } from "@argus/database";
 import { INCIDENT_OPENED, INCIDENT_RESOLVED, type CheckScheduledJob } from "@argus/queue";
@@ -29,13 +29,15 @@ interface CompletedMeasurement extends CheckScheduledJob {
 
 async function createIncidentNotification(
   client: Parameters<typeof createNotification>[0],
-  ownerId: string,
+  monitor: Pick<Monitor, "user_id" | "name" | "url">,
   incident: Incident,
   eventType: NotificationEventType,
-  failureReason?: MonitorCheckErrorType,
+  failure?: Extract<CompletedCheck, { kind: "failed" }>,
 ): Promise<void> {
-  const owner = await findUserById(client, ownerId);
+  const owner = await findUserById(client, monitor.user_id);
   if (!owner) throw new Error("Cannot create a notification without a monitor owner");
+  const endpoint = failure && URL.canParse(monitor.url) ? new URL(monitor.url) : undefined;
+  const origin = endpoint && (endpoint.protocol === "https:" || endpoint.protocol === "http:") ? endpoint.origin : undefined;
 
   const notification = await createNotification(client, {
     incident_id: incident.id,
@@ -43,10 +45,13 @@ async function createIncidentNotification(
     recipient: owner.email,
     template_data: {
       monitorId: incident.monitor_id,
+      monitorName: monitor.name,
+      endpointOrigin: origin,
+      httpStatus: failure?.statusCode ?? undefined,
       startedAt: incident.started_at.toISOString(),
       detectedAt: incident.detected_at.toISOString(),
       resolvedAt: incident.resolved_at?.toISOString() ?? null,
-      failureReason,
+      failureReason: failure?.errorType,
     },
   });
   await insertOutboxEvent(client, {
@@ -123,11 +128,11 @@ export async function storeMonitorResult(
         failure_reason: result.errorType,
       });
       if (incident.status === "conflict") throw new Error("Cannot open a second active incident");
-      await createIncidentNotification(client, monitor.user_id, incident.incident, "OPENED", result.errorType);
+      await createIncidentNotification(client, monitor, incident.incident, "OPENED", result);
     } else if (health.transitionIntent === INCIDENT_RESOLVED) {
       const incident = await resolveIncident(client, monitorId, "RECOVERED");
       if (!incident) throw new Error("Cannot recover a monitor without an active incident");
-      await createIncidentNotification(client, monitor.user_id, incident, "RESOLVED");
+      await createIncidentNotification(client, monitor, incident, "RESOLVED");
     }
 
     signal.throwIfAborted();

@@ -45,7 +45,7 @@ function startWorker(config: Exclude<NotificationWorkerConfig, { EMAIL_DELIVERY_
   };
   const deliver = createNotificationService({
     db, ...limits, claimDurationMs: config.NOTIFICATION_CLAIM_DURATION_MS, retryBaseMs: config.NOTIFICATION_RETRY_BASE_MS,
-    delivery,
+    delivery, frontendOrigin: config.FRONTEND_ORIGIN,
   });
   const worker = createNotificationWorker(connection, createNotificationProcessor(deliver, logger), {
     name: workerId, concurrency: config.NOTIFICATION_WORKER_CONCURRENCY,

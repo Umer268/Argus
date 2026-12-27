@@ -414,26 +414,11 @@
   }
 
   .uptime-strip {
+    --uptime-candle-failed: var(--color-down);
     display: flex;
     gap: 3px;
     height: 26px;
     margin-bottom: 8px;
-  }
-
-  .uptime-strip span {
-    flex: 1;
-    border-radius: 2px;
-    background: #b9b9b3;
-    opacity: .88;
-    transform-origin: bottom;
-  }
-
-  .uptime-strip span[data-failed="true"] {
-    background: var(--color-down);
-  }
-
-  .uptime-strip span:hover {
-    opacity: 1;
   }
 
   .demo-axis {
@@ -599,17 +584,6 @@
     .demo-stats > div:nth-child(2) dd { animation-delay: .05s; }
     .demo-stats > div:nth-child(3) dd { animation-delay: .1s; }
 
-    .uptime-strip span {
-      animation: demo-bar-rise .3s var(--ease-argus) backwards;
-      transition: transform .2s, background .2s;
-    }
-
-    .uptime-strip span:hover,
-    .uptime-strip span:has(+ span:hover),
-    .uptime-strip span:hover + span {
-      transform: scaleY(1.16);
-    }
-
     .demo-timeline li {
       animation: landing-rise .33s var(--ease-argus) backwards;
       transition: opacity .25s;
@@ -646,10 +620,6 @@
 
     @keyframes demo-slide {
       from { transform: translateX(-6px); opacity: .15; }
-    }
-
-    @keyframes demo-bar-rise {
-      from { transform: scaleY(.12); opacity: .12; }
     }
 
     @keyframes demo-appear {

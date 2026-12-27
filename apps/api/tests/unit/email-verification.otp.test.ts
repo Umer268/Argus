@@ -1,4 +1,5 @@
 import { randomInt, timingSafeEqual } from "node:crypto";
+import { renderSignupOtpEmail } from "@argus/email";
 import { expect, test, vi } from "vitest";
 import {
   digestEmailVerificationCode,
@@ -6,7 +7,6 @@ import {
   generateEmailVerificationCode,
   passwordResetPurpose,
 } from "../../src/modules/auth/email-verification/email-verification.otp.js";
-import { renderEmailVerification } from "../../src/modules/auth/email-verification/email-verification.template.js";
 
 vi.mock("node:crypto", async (importOriginal) => ({
   ...await importOriginal<typeof import("node:crypto")>(),
@@ -55,12 +55,12 @@ test("binds password reset codes to a purpose, account ID, and authentication ve
 });
 
 test("renders the OTP and expiration in both bodies and rejects unsafe template inputs", () => {
-  const email = renderEmailVerification("000042", 600);
+  const email = renderSignupOtpEmail("000042", 600);
   expect(email.subject).toContain("Argus");
   expect(email.subject).not.toContain("000042");
   for (const body of [email.text, email.html]) {
     expect(body).toContain("000042");
     expect(body).toContain("10 minutes");
   }
-  expect(() => renderEmailVerification("<img>", 600)).toThrow("Invalid email verification template input");
+  expect(() => renderSignupOtpEmail("<img>", 600)).toThrow("Invalid email verification template input");
 });

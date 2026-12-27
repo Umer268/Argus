@@ -104,7 +104,7 @@ export async function findMonitorById(
 
 type MonitorLifecycle = Pick<Monitor, "id" | "config_version" | "is_active" | "deleted_at">;
 type MonitorCheckConfiguration = MonitorLifecycle & Pick<Monitor, "url" | "method" | "timeout_ms" | "expected_status">;
-type MonitorHealthConfiguration = MonitorLifecycle & Pick<Monitor, "user_id" | "failure_threshold" | "recovery_threshold">;
+type MonitorHealthConfiguration = MonitorLifecycle & Pick<Monitor, "user_id" | "name" | "url" | "failure_threshold" | "recovery_threshold">;
 const monitorLifecycleColumns = "id, config_version, is_active, deleted_at";
 
 /** Read the configuration for a system monitoring job. */
@@ -119,7 +119,7 @@ export async function findMonitorForCheck(db: Pick<Pool, "query">, monitorId: st
 /** Lock a monitor, including soft-deleted rows, before processing a completed check. */
 export async function lockMonitorForCheck(client: PoolClient, monitorId: string): Promise<MonitorHealthConfiguration | null> {
   const { rows } = await client.query<MonitorHealthConfiguration>(
-    `SELECT ${monitorLifecycleColumns}, user_id, failure_threshold, recovery_threshold FROM monitors WHERE id = $1 FOR UPDATE`,
+    `SELECT ${monitorLifecycleColumns}, user_id, name, url, failure_threshold, recovery_threshold FROM monitors WHERE id = $1 FOR UPDATE`,
     [monitorId],
   );
   return rows[0] ?? null;

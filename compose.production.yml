@@ -238,6 +238,7 @@ services:
     environment:
       <<: *queue-env
       DB_POOL_MAX: "${NOTIFICATION_DB_POOL_MAX:-2}"
+      FRONTEND_ORIGIN: "${FRONTEND_ORIGIN:-}"
       NOTIFICATION_WORKER_CONCURRENCY: "${NOTIFICATION_WORKER_CONCURRENCY:-1}"
       NOTIFICATION_RATE_LIMIT_MAX: "${NOTIFICATION_RATE_LIMIT_MAX:-1}"
       NOTIFICATION_RATE_LIMIT_DURATION_MS: "${NOTIFICATION_RATE_LIMIT_DURATION_MS:-1000}"
@@ -256,9 +257,13 @@ services:
 
   nginx:
     <<: *app
-    image: nginx:1.28.3-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
-    user: "101:101"
-    entrypoint: ["nginx", "-g", "daemon off;"]
+    image: argus/nginx:${ARGUS_IMAGE_TAG:-local}
+    build:
+      context: .
+      target: nginx
+      args:
+        VITE_GOOGLE_CLIENT_ID: "${GOOGLE_CLIENT_ID:-}"
+        VITE_DASHBOARD_REFRESH_SECONDS: "${VITE_DASHBOARD_REFRESH_SECONDS:-30}"
     stop_signal: SIGQUIT
     depends_on:
       api:
@@ -269,12 +274,10 @@ services:
         ipv4_address: ${NGINX_PROXY_IP:-172.29.240.2}
     ports:
       - "127.0.0.1:${NGINX_HOST_PORT:-8080}:8080"
-    volumes:
-      - ./deploy/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
     mem_limit: ${NGINX_MEMORY:-64m}
     cpus: ${NGINX_CPUS:-0.08}
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health/live"]
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8080/index.html && wget -q -O /dev/null http://127.0.0.1:8080/health/live"]
       interval: 5s
       timeout: 3s
       retries: 10

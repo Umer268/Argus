@@ -13,7 +13,7 @@ Use `credentials: "include"` for login, Google challenge and sign-in, refresh an
 The browser stores the HttpOnly `argus_refresh_token` cookie. It is SameSite=Lax, scoped to `/api/v1/auth` and Secure in production. Keep the production frontend and API on the same site over HTTPS. The exact-Origin check and JSON requirement protect cookie-authenticated routes. Bearer-only calls such as monitor or dashboard requests can omit browser credentials.
 
 ```js
-const apiOrigin = "http://localhost:3000"
+const apiOrigin = "" // Same-origin requests through Vite or production Nginx.
 
 async function api(path, { method = "GET", body, token, cookies = false } = {}) {
   const headers = {}
@@ -94,6 +94,8 @@ await api("/auth/logout", { method: "POST", cookies: true, body: {} })
 A refresh rotates the cookie and returns an access token. The original session has a seven-day absolute expiry. Share a single in-flight refresh between concurrent requests and coordinate tabs that share the cookie. Reusing a rotated cookie can revoke its session. Logout clears the cookie and revokes the current refresh session. Remove the in-memory access token locally on logout since an issued token may remain valid until expiration.
 
 Google sign-in requires a configured Google client ID. Post empty JSON to `/auth/google/challenge` with credentials and pass the returned nonce into Google Identity Services. Post the resulting Google ID credential as `{ credential }` to `/auth/google` with credentials. The original HttpOnly challenge cookie must accompany that request. The challenge lasts five minutes and is consumed once. A rejected Google credential requires a fresh challenge. A 409 identifies an existing account with no matching Google identity.
+
+Use the same web client ID for browser sign-in and API audience checks. Argus verifies the Google claim but leaves `email_verified_at` unset for a new Google-only account. Incident email requires an Argus-verified recipient. Password recovery requires a verified password account. See the [deployment guide](deployment.md) for provider setup.
 
 ## Reset a password
 

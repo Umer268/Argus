@@ -14,9 +14,31 @@ cp .env.production.example .env.production
 chmod 600 .env.production
 ```
 
-Set each password independently. Generate URL-safe PostgreSQL and Redis passwords with `openssl rand -hex 32` and generate separate base64url JWT and OTP secrets using the command in the example. Store the production env file and backup keys separately. Docker administrators can inspect service environments. Compose supplies each app only its own environment variables and does not send them as image build arguments.
+For a fresh installation, populate the empty secrets in the new file with independent random values. Run this once before initializing the database. Store the production env file and backup keys separately. Docker administrators can inspect service environments. Avoid printing resolved Compose configuration or process environments.
 
-Set `FRONTEND_ORIGIN` to the exact HTTPS origin for the future same-site frontend. Leave Google OAuth's client ID blank until configured. Keep both delivery modes disabled until the Resend sending domain and sending credentials are ready. Configure separate API and incident keys where possible. The `email` profile starts the notification worker only when explicitly enabled, so a worker configured for disabled delivery can exit cleanly. Incident intents can accumulate while delivery is disabled. Review pending intents before activating delivery.
+```sh
+node --input-type=module <<'JS'
+import { randomBytes } from "node:crypto"
+import { readFileSync, writeFileSync } from "node:fs"
+const path = ".env.production"
+const template = readFileSync(path, "utf8")
+const filled = template.replace(
+  /^(POSTGRES_PASSWORD|MIGRATION_DB_PASSWORD|APP_DB_PASSWORD|REDIS_PASSWORD|JWT_SECRET|EMAIL_OTP_SECRET)=$/gm,
+  (_, key) => key + "=" + randomBytes(32).toString(key.endsWith("_PASSWORD") ? "hex" : "base64url")
+)
+writeFileSync(path, filled)
+JS
+```
+
+Set `FRONTEND_ORIGIN` to the exact public HTTPS origin, such as `https://app.example.com`, without a path. Use the same hostname for the SPA and API. The notification worker uses this origin for incident links. Set the DNS records and provision a certificate for that hostname before exposing the service.
+
+For Google sign-in, create a Web application OAuth client and register the exact public origin under Authorized JavaScript origins. For development, register `http://localhost` and `http://localhost:5173` on a development client. Set `GOOGLE_CLIENT_ID` to the public client ID. Compose passes it to the API and builds the same ID into the web bundle as `VITE_GOOGLE_CLIENT_ID`. Leave it blank to disable Google sign-in. The browser sends an ID token to the API, so this flow needs no client secret in the frontend. [Google Identity Services setup](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid)
+
+Only the public client ID and `VITE_DASHBOARD_REFRESH_SECONDS` are frontend build arguments. The dashboard polls every 30 seconds by default. Set the interval to zero to disable dashboard polling. Rebuild and recreate Nginx after changing either value. Recreate the API when changing the Google client ID. Keep private values out of all Vite variables.
+
+Keep both email modes disabled until the sending domain is verified. For signup and password recovery set `AUTH_EMAIL_DELIVERY_MODE=production`, `AUTH_EMAIL_FROM` and a sending-only `AUTH_RESEND_API_KEY`. For incident mail set the corresponding `INCIDENT_*` values and enable the `email` profile. In test mode configure the exact normalized address in the corresponding `*_RESEND_TEST_RECIPIENT` field. Separate keys on one team share quota. Use separate teams for quota isolation. Review pending intents before enabling delivery. [Resend domains](https://resend.com/docs/dashboard/domains/introduction) · [Email budgets](production-hardening.md)
+
+For fictional local previews, run `pnpm --filter @argus/email preview` and open `packages/email/dist/previews/index.html`. The preview generator writes HTML and plain text files locally.
 
 Choose a private proxy subnet unused on the host. The reserved Nginx IP belongs to that subnet and sits outside Docker's automatic address allocation range. Express trusts that one IP. Nginx replaces incoming forwarding headers with the client address it observes and the scheme it terminates.
 
@@ -31,11 +53,14 @@ dc --profile email build
 dc up -d --wait postgres redis
 dc up --no-deps --force-recreate --exit-code-from migrate migrate
 dc up -d --wait
+curl --fail http://127.0.0.1:8080/app/dashboard
 curl --fail http://127.0.0.1:8080/health/live
 curl --fail http://127.0.0.1:8080/health/ready
 ```
 
 If incident delivery is configured, start the worker with `dc --profile email up -d --wait`. The proxy's local port comes from `NGINX_HOST_PORT`. The Swagger UI at `/api/v1/docs` and its `/api/v1/openapi.json` artifact default to disabled in production. Set `API_DOCS_ENABLED=true` and recreate the API container to expose them intentionally. [API guide](api-guide.md) PostgreSQL and Redis have no host port mapping, and the API listens only inside Docker networks. Regular Compose startup waits for PostgreSQL health and a successful migration job before starting application services. [Compose dependency startup order](https://docs.docker.com/compose/how-tos/startup-order/)
+
+Nginx serves the compiled React files from `/srv/argus-web`. HTML revalidates on each visit. Hashed assets use a one-year immutable cache policy. Missing assets return 404. Requests under `/api` and `/health` go to Express. Direct visits such as `/app/settings` load the SPA and restore the session through the API. For a public deployment, verify login, refresh, logout and a protected deep link using the public HTTPS origin.
 
 PostgreSQL initializes `argus_migrator` and `argus_app` and their schema privileges on an empty volume. The migrator owns the migrated objects. The runtime login can read and write application tables and use sequences without database administration or schema creation privileges. The bootstrap login stays with PostgreSQL for initialization and operator tasks. Initialization scripts run only for new clusters. Changing the env file alone does not rotate persisted role passwords. When adopting an existing cluster, provision equivalent roles and grants on a staging copy before moving the production connection. Preserve its existing migration history.
 
@@ -51,7 +76,11 @@ dc --profile email stats --no-stream
 
 The default limits across eight long-running services total 1.70 CPU cores and 2,464 MiB of container memory. Each one-shot service is capped at 0.15 CPU and 192 MiB. The default connections for the five backend services total 12, plus one for the scheduler's retention pool. PostgreSQL allows 40 connections, leaving room for maintenance and operator access. A Redis maxmemory of 192 MiB in a 512 MiB container leaves room for allocator overhead, client buffers and AOF rewrites. Observe disk, RSS, queue age and PostgreSQL connection waits before raising limits. Local benchmarks describe their test host and synthetic workloads.
 
-Start with a single monitor worker at concurrency five and one scheduler at a one-second poll and batch size 100. Adjust `MONITOR_WORKER_CONCURRENCY`, `SCHEDULER_POLL_INTERVAL_MS`, and `API_DB_POOL_MAX` in the env file and recreate the affected services with `dc up -d --wait`. Scale monitoring with `dc up -d --wait --scale monitor-worker=2` after measuring CPU, queue age and database headroom. Each replica adds one container's resource limits and its own pool. On a 2 vCPU VPS, reduce per-replica limits or increase capacity before scaling. Apply the same budgeting when raising any Compose resource control. Compose health checks report readiness but leave recovery to reconnect logic and process restart policies.
+Start with a single monitor worker at concurrency five and one scheduler at a one-second poll and batch size 100. Adjust `MONITOR_WORKER_CONCURRENCY`, `SCHEDULER_POLL_INTERVAL_MS`, and `API_DB_POOL_MAX` in the env file and recreate the affected services with `dc up -d --wait`. Scale monitoring with `dc up -d --wait --scale monitor-worker=2` after measuring CPU, queue age and database headroom. Each replica adds one container's resource limits and its own pool. On a 2 vCPU VPS, reduce per-replica limits or increase capacity before scaling. Apply the same budgeting when raising any Compose resource control.
+
+PostgreSQL, Redis, API and Nginx have health probes. For the scheduler, publisher and workers, check recent persisted checks, oldest pending outbox age, queue age and delivery failures. Compose checks process state for those services. Restart an affected service with `dc restart monitor-worker` or `dc --profile email restart notification-worker` and verify that work resumes. Use `up -d --wait` to apply changed settings. The local log driver rotates three 10 MiB files per container.
+
+Size disk from measured row and index sizes and the check rate. At 60-second intervals each continuously active monitor produces 1,440 checks per day. Budget for raw checks, aggregates, outbox, growing incident and notification history, WAL, Redis AOF rewrites, images, logs and backup staging. Keep at least 30% free after those allowances. Track free space and inodes on the Docker and backup filesystems with `df -h` and `df -i`. Review `docker system df` and database growth regularly. See the [storage benchmark](../benchmarks/README.md) for workload-specific estimates.
 
 ## Retention maintenance
 
@@ -109,7 +138,7 @@ Roll back by selecting the previous Compose revision and image tag when the data
 
 ## Firewall, domain and HTTPS
 
-Allow SSH only from approved sources. Keep the local proxy binding until Nginx is configured for TLS with the correct certificate and hostname. When enabling external access, publish only the intended TLS listener and an optional HTTP redirect or ACME challenge listener. Mount certificate material read-only and retain the API proxy paths, forwarding-header replacement, and security headers. Add HSTS only after HTTPS is working. Update the exact frontend origin and OAuth configuration at the same time, then verify secure cookies. A future static frontend can replace the root 404 without changing proxy routing.
+Allow SSH only from approved sources. Keep the local proxy binding until Nginx is configured for TLS with the correct certificate and hostname. When enabling external access, publish only the intended TLS listener and an optional HTTP redirect or ACME challenge listener. Mount certificate material read-only and retain the API proxy paths, forwarding-header replacement, and security headers. Add HSTS only after HTTPS is working. Update the exact frontend origin and OAuth configuration at the same time, then verify secure cookies.
 
 In a deployment-specific Nginx configuration, add the TLS listener below and mount the corresponding files read-only and readable by the Nginx user. Test the internal TLS listener before publishing host port 443 to container port 8443.
 
@@ -120,18 +149,18 @@ ssl_certificate_key /run/argus-tls/privkey.pem;
 ssl_protocols TLSv1.2 TLSv1.3;
 ```
 
-When frontend build output is available, mount it read-only at `/srv/argus-web` and replace the default root location with `root /srv/argus-web` and `try_files $uri $uri/ /index.html`. Preserve the existing API and health locations.
+Mount the deployment-specific configuration at `/etc/nginx/nginx.conf` with a read-only Compose override. Start from the bundled configuration and retain the static root, cache map and SPA fallback. Keep port 8080 internal for the container health check. Use a separate TLS server block for the public hostname and publish host 443 to container 8443. Test certificate renewal and reload Nginx after renewal.
 
 Docker published ports can bypass host UFW's normal input rules. Enforce the external policy with the cloud firewall and the Docker-aware rules appropriate to the host backend. Separate outbound internet access from data-network traffic. Preserve required PostgreSQL and Redis traffic, permit trusted DNS and public monitor HTTP/HTTPS, and block monitor egress to host management, private and link-local networks and cloud metadata wherever the host routes them. Keep Google OAuth and Resend HTTPS available only to the processes that need it. The app keeps its existing SSRF and DNS-pinning rules. [Docker packet filtering and firewalls](https://docs.docker.com/engine/network/packet-filtering-firewalls/)
 
 ## Reproduce the localhost smoke test
 
-Use a fresh disposable project. Copy the production example to the ignored `.env.step58-smoke` file and fill its required fields with disposable secrets. Set `POSTGRES_DB=argus_step58`, `ARGUS_IMAGE_TAG=step58`, `SCHEDULER_RUN_RETENTION=false`, and choose an unused `NGINX_HOST_PORT`. Use a fresh private proxy subnet if the production project already runs on the host. The smoke overlay disables internet access for the worker egress network and mounts transport mocks only into those containers.
+Use a fresh disposable project. Copy the production example to the ignored `.env.smoke` file and fill its required fields with disposable secrets. Set `POSTGRES_DB=argus_smoke`, `ARGUS_IMAGE_TAG=smoke`, `SCHEDULER_RUN_RETENTION=false`, and choose an unused `NGINX_HOST_PORT`. Use a fresh private proxy subnet if the production project already runs on the host. The smoke overlay disables internet access for the worker egress network and mounts transport mocks only into those containers.
 
 ```sh
 smoke_dc() {
-  docker compose --env-file .env.step58-smoke -f compose.production.yml \
-    -f deploy/smoke/compose.smoke.yml -p argus-step58 --profile email "$@"
+  docker compose --env-file .env.smoke -f compose.production.yml \
+    -f deploy/smoke/compose.smoke.yml -p argus-smoke --profile email "$@"
 }
 smoke_dc build
 smoke_dc up -d --wait
@@ -139,9 +168,17 @@ node deploy/smoke/verify.mjs
 smoke_dc down
 ```
 
-The smoke test creates one disposable verified user and monitor. It checks both failed and recovered monitor results, the two mocked notification outcomes, the retention preview, and persistence and recovery after database and Redis replacement.
+The smoke test creates a disposable verified user and monitor. It checks direct routes, caching, API boundaries, failed and recovered checks, dashboard and analytics, the two mocked notification outcomes, retention preview and persistence after database and Redis replacement. The loopback HTTP transport uses an explicit test Origin for login. Real browser authentication needs the configured HTTPS origin.
 
-## verification
+## Final integration verification
+
+On Docker Desktop Linux amd64, all seven custom images built and all eight long-running services started. PostgreSQL, Redis, API and Nginx reported healthy. The four background processes completed the scheduled check and email pipeline. A fresh migration applied 17 files and a rerun found no pending changes. The smoke test passed after a polling timeout on the first attempt. The mock now tracks each monitor separately. All six application containers stopped with exit code zero.
+
+The verified PostgreSQL archive restored into an empty, separate project. The runtime role read the same 17 migration records, one user, three monitors including a soft-deleted test monitor, ten checks and four mock deliveries. The runtime role lacked schema creation permission.
+
+All ten workspace builds and TypeScript checks passed. The 735 automated tests comprised 291 backend and shared-package unit tests, 342 integration tests, 97 web tests and five benchmark harness tests. Chrome exercised the production bundle through a local HTTPS-origin request mapping to loopback Nginx. Signup, recovery, session refresh, monitor operations, account settings and protected navigation passed using disposable accounts and mock email. The browser checks covered 1440, 390 and 320 pixel widths. Live Google sign-in, real email delivery, external monitoring and public TLS require staging verification.
+
+## Earlier deployment measurements
 
 The six application images built on Docker Desktop Linux amd64. Node 22.15.0 and pnpm 12.30.1 installed and packaged from the frozen lockfile. The final API image passed a native Argon2 hash-and-verify probe as its non-root runtime user.
 

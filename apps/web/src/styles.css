@@ -7,6 +7,7 @@
 @import "./features/analytics/uptime-candles.css";
 @import "./features/incidents/incidents.css";
 @import "./features/notifications/notifications.css";
+@import "./features/settings/settings.css";
 
 @font-face {
   font-family: Inter;

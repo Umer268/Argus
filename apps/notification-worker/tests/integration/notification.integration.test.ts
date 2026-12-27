@@ -279,7 +279,8 @@ test("validates queue input and verifies incident IDs and event types before pro
 test("persists the exact recovery email and retry time and resends the snapshot after a temporary failure", async () => {
   const resolved = await fixture("RESOLVED", "resolved@example.test");
   const { add, openWorker, queue } = await openQueue();
-  await openWorker({ delivery: { mode: "test", sender, recipient: resolved.recipient, provider: { sendEmail: send } } });
+  const delivery = { mode: "test", sender, recipient: resolved.recipient, provider: { sendEmail: send } } as const;
+  const worker = await openWorker({ delivery, frontendOrigin: "https://app.example.test" });
   send.mockResolvedValueOnce({ kind: "retryable_failure", code: "temporary_provider_failure", retryAfterMs: 30_000 });
   const before = Date.now();
   const job = await add(resolved);
@@ -290,12 +291,16 @@ test("persists the exact recovery email and retry time and resends the snapshot 
   expect(pending).toMatchObject({ status: "PENDING", attempts: 1, claim_token: null, delivery_uncertain: true,
     last_error: "temporary_provider_failure" });
   expect(pending?.prepared_email).toMatchObject({
-    sender, subject: "Argus: Incident resolved", text: expect.stringContaining("Recovered at"),
+    sender, subject: "Argus: Incident resolved",
+    text: expect.stringContaining(`https://app.example.test/app/incidents/${resolved.incident_id}`),
     idempotencyKey: `argus-notification/${resolved.id}`,
   });
+  expect(pending?.prepared_email?.text).toContain("Recovered at");
   expect(send).toHaveBeenCalledTimes(1);
 
   await db.query("UPDATE notifications SET template_data = '{}'::jsonb WHERE id = $1", [resolved.id]);
+  await worker.close();
+  await openWorker({ delivery, frontendOrigin: "https://new.example.test" });
   await makeRetryDue(resolved);
   await job.promote();
   await expect.poll(() => job.getState(), waitOptions).toBe("completed");
@@ -304,6 +309,14 @@ test("persists the exact recovery email and retry time and resends the snapshot 
   expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
   expect(await read(resolved)).toMatchObject({ status: "SENT", attempts: 2, prepared_email: pending!.prepared_email,
     delivery_uncertain: false, next_attempt_at: null });
+});
+
+test("sends an already prepared legacy email unchanged after an expired claim", async () => {
+  const previous = await claim();
+  await expireClaim();
+  expect(await deliver({ frontendOrigin: "https://app.example.test" })).toEqual({ status: "SENT" });
+  expect(send).toHaveBeenCalledExactlyOnceWith(previous.prepared_email, previous.first_attempt_at);
+  expect(await read()).toMatchObject({ prepared_email: previous.prepared_email, attempts: 2 });
 });
 
 test("honors Retry-After across duplicate jobs and resends the same key and payload when due", async () => {

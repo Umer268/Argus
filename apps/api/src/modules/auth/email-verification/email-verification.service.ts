@@ -1,5 +1,7 @@
 import { findUserByEmail } from "@argus/database";
-import { createEmailVerificationIdempotencyKey, getEmailProvider, type EmailConfig, type EmailProvider, type SendEmailResult } from "@argus/email";
+import {
+  createEmailVerificationIdempotencyKey, getEmailProvider, renderSignupOtpEmail, type EmailConfig, type EmailProvider, type SendEmailResult,
+} from "@argus/email";
 import { z } from "zod";
 import { emailSchema } from "../auth.schemas.js";
 import {
@@ -10,7 +12,6 @@ import {
   signupVerificationPurpose,
 } from "./email-verification.otp.js";
 import { createEmailVerificationRepository, type EmailVerificationRedis } from "./email-verification.repository.js";
-import { renderEmailVerification } from "./email-verification.template.js";
 
 const uuid = z.uuid();
 
@@ -147,7 +148,7 @@ export function createEmailVerificationService({ db, redis, settings, provider }
     let stage = "provider_preflight";
     try {
       delivery = await transport.sendEmail({
-        ...renderEmailVerification(otp, ttlSeconds), sender, recipient: email,
+        ...renderSignupOtpEmail(otp, ttlSeconds), sender, recipient: email,
         idempotencyKey: createEmailVerificationIdempotencyKey(challengeId),
       }, new Date(), () => {
         stage = "resend";

@@ -46,6 +46,16 @@ test("accepts test mode only with explicit sender, recipient and API key", () =>
     .toThrow("EMAIL_FROM");
 });
 
+test("uses the configured frontend origin without requiring one for email delivery", () => {
+  const configured = { ...testConfig, DATABASE_URL: "postgresql://localhost/argus_test", REDIS_URL: "redis://127.0.0.1" };
+  expect(parseNotificationWorkerConfig({ ...configured, FRONTEND_ORIGIN: "https://app.example.test/" }))
+    .toMatchObject({ FRONTEND_ORIGIN: "https://app.example.test" });
+  expect(parseNotificationWorkerConfig({ ...configured, FRONTEND_ORIGIN: "javascript:alert(1)" }))
+    .toMatchObject({ FRONTEND_ORIGIN: undefined });
+  expect(parseNotificationWorkerConfig({ ...configured, NODE_ENV: "production", FRONTEND_ORIGIN: "http://127.0.0.1:5173" }))
+    .toMatchObject({ FRONTEND_ORIGIN: undefined });
+});
+
 test("rejects unbounded timeouts, multiple mailboxes, and header controls without exposing values", () => {
   for (const timeout of ["0", "-1", "1.5", "60001", "NaN"]) {
     expect(() => parseEmailConfig({ ...testConfig, EMAIL_PROVIDER_TIMEOUT_MS: timeout })).toThrow("EMAIL_PROVIDER_TIMEOUT_MS");

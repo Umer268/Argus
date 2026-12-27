@@ -3,7 +3,8 @@ import {
   type UserCredentials,
 } from "@argus/database";
 import {
-  allowsEmailRecipient, createEmailVerificationIdempotencyKey, getEmailProvider, type EmailProvider, type RenderedEmail,
+  allowsEmailRecipient, createEmailVerificationIdempotencyKey, getEmailProvider, renderPasswordChangedEmail, renderPasswordResetEmail,
+  type EmailProvider, type RenderedEmail,
 } from "@argus/email";
 import { hashPassword } from "./auth.password.js";
 import type { ResetPasswordInput } from "./auth.schemas.js";
@@ -22,11 +23,7 @@ interface Options {
   provider?: EmailProvider;
 }
 
-const confirmationEmail: RenderedEmail = {
-  subject: "Your Argus password was changed",
-  text: "Your Argus password was changed. If you did not make this change, contact support.",
-  html: "<p>Your Argus password was changed. If you did not make this change, contact support.</p>",
-};
+const confirmationEmail = renderPasswordChangedEmail();
 
 function canResetPassword(
   account: UserCredentials | null,
@@ -88,11 +85,7 @@ export function createPasswordResetService({ db, redis, settings, provider }: Op
         return;
       }
 
-      await send(email, challengeId, {
-        subject: "Reset your Argus password",
-        text: `Your Argus password reset code is ${otp}. It expires in 10 minutes.`,
-        html: `<p>Your Argus password reset code is <strong>${otp}</strong>. It expires in 10 minutes.</p>`,
-      }, diagnose);
+      await send(email, challengeId, renderPasswordResetEmail(otp, settings.ttlSeconds), diagnose);
     } catch {
       diagnose(stage, stage === "eligibility" ? "account_lookup_failed" : "storage_failed");
       // The generic response has already finished. Expired or superseded challenges are never rebound.

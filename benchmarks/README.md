@@ -1,6 +1,16 @@
 # Argus performance benchmarks
 
-The suite uses the existing Express API and the production scheduler, publisher, monitoring processor, BullMQ queues, and PostgreSQL schema. The monitor processor replaces only outbound HTTP execution with a timed synthetic result. The suite runs with mail disabled. k6 connects to a run-specific loopback listener and verifies a nonce before submitting load. The dashboard is the incident-history HTTP surface in this checkout.
+The suite uses the existing Express API and the production scheduler, publisher, monitoring processor, BullMQ queues, and PostgreSQL schema. The monitor processor replaces only outbound HTTP execution with a timed synthetic result. The suite runs with mail disabled. k6 connects to a run-specific loopback listener and verifies a nonce before submitting load. The dashboard workload uses the overview endpoint, which includes recent incidents.
+
+## Historical measurements
+
+The benchmarks ran on a Windows host with an Intel Core i3-1215U, eight logical CPUs and 15.7 GiB of RAM. Docker had eight logical CPUs and 7.61 GiB of RAM. The load generator shared the host with the services. Monitoring used one worker at concurrency 20 with synthetic responses centered on 75 ms and 3% failures.
+
+- The 25-second mixed HTTP run at a 200 requests/s target with 144,000 historical checks and eight API pool connections recorded 200.04 successes/s, 86.23 ms API P95 and zero drops. The five-connection run recorded 191.96 successes/s, 1,450.53 ms P95 and 202 drops.
+- The 65-second combined run with 1,000 monitors, 1.44 million historical checks and 50 mixed requests/s persisted all 1,083 due slots. API P95 was 130.30 ms and check start P95 was 1,529.30 ms.
+- With a 250 ms scheduler poll, 5,000 monitors achieved 83.37 completions/s and 874 ms start P95. At 10,000 monitors all 10,833 slots eventually persisted, but 7,648.40 ms start P95 missed the target. The backlog peaked at 985 and took 8.94 seconds to drain.
+
+These results describe the earlier synthetic workloads. The production Compose defaults use four API connections, concurrency five and a one-second scheduler poll. Measure the intended host, real endpoint latencies and queue age before setting capacity. The final integration audit ran the five harness tests only.
 
 ## Set up the isolated services
 

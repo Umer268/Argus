@@ -13,8 +13,10 @@ import {
   type PreparedNotificationEmail,
 } from "@argus/database";
 import type { IncidentNotificationJob } from "@argus/queue";
-import { createNotificationIdempotencyKey, type EmailFailure, type EmailProvider, type SendEmailResult } from "@argus/email";
-import { renderIncidentOpenedEmail, renderIncidentResolvedEmail } from "./email/email.templates.js";
+import {
+  createNotificationIdempotencyKey, renderIncidentOpenedEmail, renderIncidentResolvedEmail,
+  type EmailFailure, type EmailProvider, type SendEmailResult,
+} from "@argus/email";
 
 type Database = Parameters<typeof findNotificationById>[0];
 
@@ -26,6 +28,7 @@ export type NotificationDelivery = { mode: "disabled" } | ({ mode: "test"; recip
 export interface NotificationServiceOptions extends NotificationAttemptLimits {
   db: Database;
   delivery: NotificationDelivery;
+  frontendOrigin?: string;
   claimDurationMs: number;
   retryBaseMs: number;
 }
@@ -41,10 +44,10 @@ function defer(retryAt: number, reason: "delivery_pending" | "persistence_failed
   return { status: "deferred", retryAt: Math.max(Date.now() + minimumDelayMs, retryAt), reason };
 }
 
-function prepareEmail(notification: Notification, sender: string): PreparedNotificationEmail {
+function prepareEmail(notification: Notification, sender: string, frontendOrigin?: string): PreparedNotificationEmail {
   const render = notification.event_type === "OPENED" ? renderIncidentOpenedEmail : renderIncidentResolvedEmail;
   return {
-    ...render({ ...notification.template_data, incidentId: notification.incident_id }),
+    ...render({ ...notification.template_data, incidentId: notification.incident_id }, frontendOrigin),
     sender,
     recipient: notification.recipient,
     idempotencyKey: createNotificationIdempotencyKey(notification.id),
@@ -65,7 +68,7 @@ function deliveryFailure(result: EmailFailure, attempts: number, retryBaseMs: nu
 }
 
 export function createNotificationService(
-  { db, delivery, claimDurationMs, maxAttempts, providerTimeoutMs, retryBaseMs }: NotificationServiceOptions,
+  { db, delivery, frontendOrigin, claimDurationMs, maxAttempts, providerTimeoutMs, retryBaseMs }: NotificationServiceOptions,
 ) {
   const limits = { maxAttempts, providerTimeoutMs };
 
@@ -93,7 +96,7 @@ export function createNotificationService(
     const claimRequestedAt = performance.now();
     const claim = await claimNotification(db, notificationId, {
       ...limits, claimDurationMs,
-      preparedEmail: notification.prepared_email ? null : prepareEmail(notification, delivery.sender),
+      preparedEmail: notification.prepared_email ? null : prepareEmail(notification, delivery.sender, frontendOrigin),
     });
     if (!claim) return refreshPending(notificationId);
 
